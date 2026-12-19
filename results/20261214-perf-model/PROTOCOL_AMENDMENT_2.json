@@ -1,0 +1,13 @@
+{
+  "amendment": 2,
+  "protocol_version_after": "2026-12-14-v1 + amendments 1, 2",
+  "amends_protocol_sha256": "10cecbb88d02b983a79781dc08060e46d31149c87d723577d7a41605cb70e990",
+  "made_at": "2026-12-14 16:42 CST",
+  "made_before_any_fit_output": true,
+  "state_at_amendment": "The first --train-only attempt stopped inside the stage-A selection call on a programming error (the three classes' dictionary was handed to the one-class function) before any number was produced. No model parameter, train residual or held-out figure has been seen.",
+  "motivation": "The frozen text says 'the selected form' (singular) but lists three curves; whether the selection is per class or shared was not written down. It is fixed here as shared, which is what the rest of the frozen text ('the selected stage-A solo times') reads as.",
+  "changes": {
+    "models.stage_A_solo.selection": "ONE form for the three classes (Expert, SigLIP, PG). For each form A0 / A1 / A2 the leave-one-train-quota-out absolute relative errors of the three classes are pooled over all 42 train points; a form with an invalid fit in any class is disqualified; the simplest form within 0.5 percentage points of the best pooled MAPE is taken. The per-class MAPEs are reported and select nothing."
+  },
+  "unchanged": "Everything else, including amendment 1."
+}

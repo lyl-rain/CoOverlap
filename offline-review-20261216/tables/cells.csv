@@ -1,0 +1,41 @@
+window,cell,mode,launch,workload,q,tags,group,block_layers,retro,regime,pred_dt_full72_abs,previous,previous_ms,change_ms,skip_pg0,kind,scope,joint_p50,over180,front_minus_expert,returned,actual_regime
+T1_q4,T1_q4,fixed,pipeline,,4,['T1'],pg1,"2,5,11",,,,,,,False,fixed_single_pg,new,191.94862365722656,30,-115.0831156616211,0,
+T2_q4,T2_q4,fixed,pipeline,,4,"['T2', 'D-6L']",pg1,"2,6,10",,,,,,,False,fixed_single_pg,new,193.72582244873047,30,-101.98659704589843,0,
+T3_q4,T3_q4,fixed,pipeline,,4,"['T3', 'D-7L']",pg1,"2,7,9",,,,,,,False,fixed_single_pg,new,197.53241729736328,30,-89.64817065429688,0,
+T4_q2,T4_q2,fixed,pipeline,,2,"['T4', 'D-9L']",pg1,"2,9,7",,,,,,,False,fixed_single_pg,new,233.53905487060547,30,62.4585,0,
+T5_q4,T5_q4,fixed,pipeline,,4,"['T5', 'D-9L']",pg1,"2,9,7",,,,,,,False,fixed_single_pg,new,203.2977294921875,30,-64.69007708740234,0,
+T6_q1,T6_q1,fixed,pipeline,,1,"['T6', 'D-9L']",pg1,"2,9,7",,,,,,,False,fixed_single_pg,new,420.1229553222656,30,265.3836970214844,0,
+T7_q2,T7_q2,fixed,pipeline,,2,"['T7', 'D-sig3']","siglip,pg1","2,3,13",,,,,,,True,fixed_sig,local_only,191.73302459716797,30,-60.27430700683593,0,
+T8_q3,T8_q3,fixed,pipeline,,3,"['T8', 'D-sig3']","siglip,pg1","2,3,13",,,,,,,True,fixed_sig,local_only,185.0132598876953,30,-104.4064927368164,0,
+T9_q3,T9_q3,fixed,pipeline,,3,['T9'],"siglip,pg1","2,4,12",,,,,,,True,fixed_sig,local_only,187.80155181884766,30,-107.47104125976563,0,
+T10_q4,T10_q4,fixed,pipeline,,4,['T10'],"siglip,pg1","2,4,12",,,,,,,True,fixed_sig,local_only,203.60470581054688,30,-137.39196228027345,0,
+D-6L_q1,D-6L_q1,fixed,pipeline,,1,['4.4'],pg1,"2,6,10",,,,,,,False,fixed_single_pg,new,292.6811981201172,30,138.08107391357422,0,
+D-6L_q2,D-6L_q2,fixed,pipeline,,2,['4.4'],pg1,"2,6,10",,,,E0_L6_q2,171.51126098632812,-0.9777679443359375,False,fixed_single_pg,repeat,170.5334930419922,0,-2.984457336425791,0,
+D-6L_q3,D-6L_q3,fixed,pipeline,,3,['4.4'],pg1,"2,6,10",V6_L6_q3 178.27,,,V6_L6_q3,178.2671890258789,0.40972900390625,False,fixed_single_pg,repeat,178.67691802978516,0,-61.393479553222654,0,
+D-6L_serial,D-6L_serial,serial,pipeline,,8,['4.4 serial'],pg1,"2,6,10",,,,,,,False,serial,new,196.43363189697266,30,58.26676684570313,0,
+D-7L_q1,D-7L_q1,fixed,pipeline,,1,['4.4'],pg1,"2,7,9",,,,,,,False,fixed_single_pg,new,334.98936462402344,30,181.01274243164062,0,
+D-7L_q2,D-7L_q2,fixed,pipeline,,2,['4.4'],pg1,"2,7,9",,,,E1_L7_q2,190.69573211669922,-1.1946487426757812,False,fixed_single_pg,repeat,189.50108337402344,30,19.930640869140618,0,
+D-7L_q3,D-7L_q3,fixed,pipeline,,3,['4.4'],pg1,"2,7,9",V6_L7_q3 181.01,,,V6_L7_q3,181.00820922851562,-0.343231201171875,False,fixed_single_pg,repeat,180.66497802734375,30,-43.452831237792964,0,
+D-7L_serial,D-7L_serial,serial,pipeline,,8,['4.4 serial'],pg1,"2,7,9",,,,,,,False,serial,new,205.31465911865234,30,67.20797595214844,0,
+D-8L_q1,D-8L_q1,fixed,pipeline,,1,['4.4'],pg1,"2,8,8",,,,,,,False,fixed_single_pg,new,376.7171325683594,30,221.73545892333985,0,
+D-8L_q2,D-8L_q2,fixed,pipeline,,2,['4.4'],pg1,"2,8,8",V6_L8_q2 211.59,,,V6_L8_q2,211.59136962890625,-0.1072540283203125,False,fixed_single_pg,repeat,211.48411560058594,30,41.61298736572266,0,
+D-8L_q3,D-8L_q3,fixed,pipeline,,3,['4.4'],pg1,"2,8,8",V6_L8_q3 183.90,,,V6_L8_q3,183.89547729492188,-0.16158294677734375,False,fixed_single_pg,repeat,183.73389434814453,30,-27.035810546875,0,
+D-8L_q4,D-8L_q4,fixed,pipeline,,4,['4.4'],pg1,"2,8,8",,,,,,,False,fixed_single_pg,new,199.1588363647461,30,-77.1284584350586,0,
+D-8L_serial,D-8L_serial,serial,pipeline,,8,['4.4 serial'],pg1,"2,8,8",,,,,,,False,serial,new,215.00155639648438,30,77.14106500244141,0,
+D-9L_q3,D-9L_q3,fixed,pipeline,,3,['4.4'],pg1,"2,9,7",V6_L9_q3 187.95,,,V6_L9_q3,187.95164489746094,-1.1600265502929688,False,fixed_single_pg,repeat,186.79161834716797,30,-10.701083618164063,0,
+D-9L_serial,D-9L_serial,serial,pipeline,,8,['4.4 serial'],pg1,"2,9,7",,,,,,,False,serial,new,224.62104034423828,30,86.58355200195312,0,
+D-sig3_q1,D-sig3_q1,fixed,pipeline,,1,['4.4'],"siglip,pg1","2,3,13",,,,,,,True,fixed_sig,local_only,324.3658905029297,30,41.50239483642578,0,
+D-sig3_q4,D-sig3_q4,fixed,pipeline,,4,['4.4'],"siglip,pg1","2,3,13",,,,,,,True,fixed_sig,local_only,200.38966369628906,30,-134.42598651123046,0,
+D-sig3_serial,D-sig3_serial,serial,pipeline,,8,['4.4 serial'],"siglip,pg1","2,3,13",,,,,,,True,serial,local_only,206.15884399414062,30,39.45282073974609,0,
+S1,S1-fixed,fixed,stepwise,,1,"['4.3 two-segment', 'S1 Expert ends first by the most']","pg1,pg2","2,7,1,8",,S1 Expert ends first by the most,184.014,,,,False,two_fixed,new,377.57591247558594,30,180.97249298095704,0,expert_first
+S1,S1-return,return,stepwise,,1,"['4.3 two-segment', 'S1 Expert ends first by the most']","pg1,pg2","2,7,1,8",,S1 Expert ends first by the most,184.014,,,,False,two_return,new,344.9732360839844,30,180.98716699218753,30,expert_first
+S2,S2-fixed,fixed,stepwise,,1,"['4.3 two-segment', 'S2 near tie, Expert just first']","pg1,pg2","2,3,4,9",,"S2 near tie, Expert just first",15.251,,,,False,two_fixed,new,335.2820587158203,30,12.075155883789066,0,expert_first
+S2,S2-return,return,stepwise,,1,"['4.3 two-segment', 'S2 near tie, Expert just first']","pg1,pg2","2,3,4,9",,"S2 near tie, Expert just first",15.251,,,,False,two_return,new,204.8548812866211,30,12.09205212402344,30,expert_first
+S3,S3-fixed,fixed,stepwise,,1,"['4.3 two-segment', 'S3 Expert clearly first']","pg1,pg2","2,4,3,9",,S3 Expert clearly first,57.442,,,,False,two_fixed,new,335.5719909667969,30,54.20748034667969,0,expert_first
+S3,S3-return,return,stepwise,,1,"['4.3 two-segment', 'S3 Expert clearly first']","pg1,pg2","2,4,3,9",,S3 Expert clearly first,57.442,,,,False,two_return,new,237.70848846435547,30,54.2363218383789,30,expert_first
+S4,S4-fixed,fixed,stepwise,,2,"['4.3 two-segment', 'S4 front ends clearly first']","pg1,pg2","2,6,2,8",,S4 front ends clearly first,-6.647,,,,False,two_fixed,new,212.43868255615234,30,-1.405384582519531,0,uncertain
+S4,S4-return,return,stepwise,,2,"['4.3 two-segment', 'S4 front ends clearly first']","pg1,pg2","2,6,2,8",,S4 front ends clearly first,-6.647,,,,False,two_return,new,212.4693603515625,30,-1.620361938476563,0,uncertain
+S5,S5-fixed,fixed,stepwise,,1,"['4.3 two-segment', 'S5 near tie, front just first']","pg1,pg2","2,1,6,9",,"S5 near tie, front just first",-94.232,,,,False,two_fixed,new,335.46630859375,30,-97.64201086425781,0,front_first
+S5,S5-return,return,stepwise,,1,"['4.3 two-segment', 'S5 near tie, front just first']","pg1,pg2","2,1,6,9",,"S5 near tie, front just first",-94.232,,,,False,two_return,new,335.42938232421875,30,-97.67340716552735,0,front_first
+S6,S6-fixed,fixed,stepwise,,4,"['4.3 two-segment', 'S6 front ends first by the most']","pg1,pg2","2,1,7,8",,S6 front ends first by the most,-190.459,,,,False,two_fixed,new,199.21905517578125,30,-183.94294598388672,0,front_first
+S6,S6-return,return,stepwise,,4,"['4.3 two-segment', 'S6 front ends first by the most']","pg1,pg2","2,1,7,8",,S6 front ends first by the most,-190.459,,,,False,two_return,new,199.30022430419922,30,-184.02690222167968,0,front_first

@@ -1,0 +1,139 @@
+{
+ "protocol_version": "2026-12-15-step3-v1",
+ "written": "2026-12-15 01:02:35",
+ "frozen_before_any_fit": true,
+ "request": "The user's Step 3 of 2026-12-15: 最小校准成本与模型泛化能力研究 — offline only, no board run; Step 1 and Step 2 untouched; M1a-tab / M1a-lin / M1a-abs compared and no final model designated; the solo quota subsets (3-6 of 6), the pair quota subsets (31), the sub-block subsets, a joint selection by internal validation; the unchanged held-out levels read retrospectively; MAPE / MAE / max underestimation / finish order / return trigger / best-quota hit / Regret; distributions per calibration size; three cost axes; figures; the protocol frozen first.",
+ "inputs_unchanged": {
+  "dataset": {
+   "solo_observations.csv": "bd192a9c1a15ca25e34aad5e48df6ceae1117bdc1ac1c97668d75c289acb6d61",
+   "pair_k8_grid.csv": "79eca2171a319e51d6fdb9e004c5535c6038cbdb58a10514915cbe65fa1295d7",
+   "pair_granularity_heldout.csv": "9f0a77f0b191777936b1a68d182e5216a0c8c8c58ffca51d11611c3e45eecb70",
+   "pair_split_return_heldout.csv": "8fd773956895804a2237a760ecd2ae93b8aaf0e263516c7dad635aaaea3a0ad6",
+   "replay_end2end_heldout.csv": "dadd3b28f3fbab6d45236f19716cafbe9aa18be75f0169ebaa07c7d1d741820d"
+  },
+  "perf_models.py": "1d45c069d5000838af6bbbf3d41278a81f11f5591572c605ddd00e4cd2e46e8e",
+  "fit_and_validate.py": "939bfe211648b94be10230954a817978f0813d91a1e6709b9c2efd677141a149",
+  "model_params.json": "d47ca6348e3d3d3a5a8d990bfe365352a4a4c90b7706cdf2f906b3ea3385c6c2",
+  "PROTOCOL_FROZEN.json of Step 1": "10cecbb88d02b983a79781dc08060e46d31149c87d723577d7a41605cb70e990",
+  "20261213-pair-grid/driver.log": "7a80433f795c7bd33bc888c2d1ffcca7e840a2c6f72c9143f148c3f27456fc70"
+ },
+ "script": {
+  "calib.py": "bb541c0eeb9f620206b637b1c4918aa5b430870caa061b2a7824f5eda195d464"
+ },
+ "measurement_unit": {
+  "solo": "one workload (the Expert job, SigLIP, or one PG block) alone at one quota: 20 timed iterations after 5 warm-ups (20261213-pair-grid/quota-alones)",
+  "pair": "one sub-block beside one Expert job at one VLM quota: 30 timed iterations after 5 warm-ups (20261213-pair-grid)",
+  "serial_and_dual_cells": "not used by the three models, not counted"
+ },
+ "cost_axes": {
+  "units": "the solo rows + the pair cells of a configuration",
+  "gpu_seconds": "the sum over its units of timed iterations x the measured median (n = 20 or 30): an estimate of GPU time",
+  "real_end_to_end_seconds": {
+   "formula": "fixed_solo + sum over the solo units of (20 + 5) x median  +  fixed_pair + sum over the pair units of (30 + 5) x median",
+   "fixed_solo_s": 42.27,
+   "fixed_pair_s": 106.12,
+   "basis": "the 2026-12-13 windows (results/20261213-pair-grid/driver.log): the solo command ran 119 s for 72 rows whose (20+5) x median sums to 76.7 s; the pair-a command 397 s for 36 cells whose (30+5) x median sums to 290.0 s; the pair-b command 390 s for 36 cells whose (30+5) x median sums to 284.8 s. A command's wall time minus its cells' GPU time is the window's fixed part: imports, model load (10.4 s recorded in the summaries), graph capture, the witness checks and the clock restore; the pair value is the mean of its two windows. An estimate: the per-cell host overhead is lumped into the fixed part, and the waits for a quiet board of that day (55-165 s a window) are not in it.",
+   "full_calibration": {
+    "units": 72.0,
+    "gpu_s": 279.3,
+    "real_s": 477.5
+   }
+  }
+ },
+ "configuration": {
+  "S": "a subset of the solo quotas {1,2,4,6,7,8}: the Expert, SigLIP and every calibrated PG block are measured alone at each",
+  "P": "a subset of the pair quotas {1,2,4,6,7}: SigLIP and every calibrated PG block are paired at each",
+  "B": "a subset of {pg0..pg4}; SigLIP is always calibrated",
+  "block_family": "one 2-layer block (pg1, pg3), one 3-layer block (pg0, pg2, pg4), one of each (6), the full set: 12"
+ },
+ "experiments": {
+  "E3_solo": "S of size 3..6 (42), P and B full",
+  "E4_pair": "P non-empty (31), S and B full",
+  "E5_blocks": "the 12 block sets, S and P full",
+  "J_joint": {
+   "definition": "S of size 3..6, P a subset of S x {1,2,4,6,7} with |P| >= 2, B of the block family",
+   "count": 3024,
+   "legal": "|S| >= 3 so that A2 is identified; P inside S so that every pair quota is also calibrated alone; |P| >= 2 so that lin and abs are identified"
+  },
+  "distinct_configurations": 3069
+ },
+ "fitting": {
+  "stage_A": "A2 (a/q + b + c/q^2) per class by least squares on the configuration's own solo rows (PG pooled over its blocks, per layer)",
+  "stage_B": "perf_models.fit_tab / fit_lin / fit_abs on the configuration's own pair cells, every model consuming its stage-A PREDICTED solo times; no parameter of the full-data fit is reused",
+  "physical_plausibility": "a curve is plausible when positive and monotone non-increasing on q in [1, 8] (perf_models.SoloCurve.ok: Step 1's criterion); a configuration with an implausible curve is disqualified and counted as not fittable",
+  "identifiability": {
+   "tab": "one pair quota or more; flat beyond the measured quotas",
+   "lin and abs": "two pair quotas or more (two coefficients a kind); the condition number of the 2 x 2 normal matrix is reported and above 1e6 the fit is called ill-conditioned",
+   "inversion": "the number of the configuration's pair cells that hit the inversion's floor (progress 0.05) or its clamp (a slowdown below 1), and the number of (kind, quota) at which a prediction is clamped at a slowdown of 1"
+  }
+ },
+ "internal_validation": {
+  "definition": "the training rows the configuration leaves out: solo rows at the omitted quotas and of the omitted blocks; pair cells at the omitted quotas and of the omitted blocks. Predicted by the configuration's own fit.",
+  "score": "the mean over the three models of the joint MAPE on the left-out pair cells; undefined when a model is not fittable or nothing is left out (the full configuration)"
+ },
+ "candidate_selection": {
+  "bins": [
+   [
+    1,
+    12
+   ],
+   [
+    13,
+    24
+   ],
+   [
+    25,
+    36
+   ],
+   [
+    37,
+    48
+   ],
+   [
+    49,
+    60
+   ],
+   [
+    61,
+    72
+   ]
+  ],
+  "rule": "in every bin of measurement units, the joint-legal configuration with the lowest internal score among those whose three models are fittable and that leave at least 5 pair cells out; ties go to fewer units. The full configuration is the reference beside them.",
+  "held-out results are never used": true
+ },
+ "heldout_evaluation": {
+  "levels": {
+   "V1": "V1 unseen quotas",
+   "V2": "V2 unseen positions",
+   "V3": "V3 unseen granularities",
+   "V6": "V6 blind",
+   "2seg_fixed": "two-segment fixed",
+   "chain_fixed": "chain fixed",
+   "2seg_return": "two-segment return",
+   "chain_return": "chain return"
+  },
+  "solo_levels": {
+   "V1s": "V1 solo: the train blocks at 3 and 5 TPCs",
+   "V2s": "V2 solo: pg5, pg6 at 1-8 TPCs",
+   "V3s": "V3 solo: the six-layer blocks at 1-8 TPCs"
+  },
+  "metrics": "per level and model: MAPE, MAE, the largest underestimation and the bias of the joint, Expert and VLM times; the last finisher called right; the return trigger (the Expert finished at the boundary) on the 13 two-segment cases; the return granted, on the return-mode cells",
+  "decisions": {
+   "blocks": [
+    "siglip",
+    "pg0",
+    "pg1",
+    "pg2",
+    "pg3",
+    "pg4",
+    "pg5",
+    "pg6"
+   ],
+   "rule": "plan_selector's rule through fit_and_validate.select_entry, margin 1.0 ms",
+   "candidates": "serial and the seven co-run quotas — only the eight blocks whose candidates are all measured",
+   "metrics": "best-quota hit; agreement of the F / SEL-1 / SEL-2 choice with the measured rule's; Regret in measured ms"
+  },
+  "status": "retrospective: every level was opened on 2026-12-14; nothing is selected on them"
+ },
+ "statistics_per_size": "over all legal combinations of a size: n, n without a prediction, the median, the 25th and 75th percentiles, the best and the worst; sizes = |S| (E3), |P| (E4), the block set (E5), the unit bin (J); the joint configurations also by six equal-width bins of estimated GPU seconds and of real end-to-end seconds over [0, the full calibration] — the three cost axes side by side"
+}

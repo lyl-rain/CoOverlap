@@ -1,0 +1,14 @@
+{
+  "amendment": 3,
+  "protocol_version_after": "2026-12-14-v1 + amendments 1, 2, 3",
+  "amends_protocol_sha256": "10cecbb88d02b983a79781dc08060e46d31149c87d723577d7a41605cb70e990",
+  "made_at": "2026-12-14 16:43 CST",
+  "made_before_any_held_out_row_was_read": true,
+  "evidence_is_train_only": true,
+  "state_at_amendment": "One --train-only run on 2026-12-14 16:42 (out/history/train_only_before_amendment3.txt). It opened train_core rows only. Its M2 serial branch cannot fit the TRAINING data: on the six train serial cells the resubstitution error of T_E is MAPE 77.96 % and of the joint 64.38 % (the predicted serial joint of siglip 75.05 ms against the measured 177.67); its leave-one-train-quota-out MAPE on the 42 train solo rows is 19.58 %. The other models are unaffected.",
+  "motivation": "A specification error of the empirical model's serial branch, visible on the training set alone. The feature list [is_expert, is_siglip, L, 1/q, 1/q^2] shares its two quota terms among the three classes, while the three classes scale differently with the quota (from q = 8 to q = 1 the Expert step gains 39 ms, SigLIP 108 ms, a PG layer 32 ms). No linear model with that list can represent the training rows; the revision adds the class x quota interactions that the co-run ridge of the same model already carries (L/q, is_siglip/q). One revision, made before any held-out row was read; it is a train-set-driven change of a model form and is to be read as such.",
+  "changes": {
+    "models.M2_ridge.solo_stage": "Feature list corrected to [is_expert, is_siglip, L, 1/q, 1/q^2, L/q, L/q^2, is_siglip/q, is_siglip/q^2, is_expert/q, is_expert/q^2] (11 features; L = 0 on the Expert and SigLIP rows) over the same 42 train_core solo rows. Lambda rule unchanged (amendment 1). The co-run ridge of M2, its feature list and its lambda rule are NOT changed: its larger leave-one-quota-out error (joint 11.3 %) is a generalisation result on train quotas, not underfitting (its resubstitution error on the train cells is 3.4 %)."
+  },
+  "unchanged": "Everything else, including amendments 1 and 2. No held-out figure exists yet."
+}

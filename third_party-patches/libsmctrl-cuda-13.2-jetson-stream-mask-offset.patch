@@ -1,0 +1,25 @@
+diff --git a/libsmctrl.c b/libsmctrl.c
+index 5ee94fb..be9b96d 100644
+--- a/libsmctrl.c
++++ b/libsmctrl.c
+@@ -220,6 +220,10 @@ void libsmctrl_set_next_mask(uint64_t mask) {
+ // 12.5 tested on Jetpack 6.x with cuda-compat-12-5 (AGX Orin, Dec 2024)
+ #define CU_12_6_MASK_OFF_JETSON 0x514
+ // 12.6 tested on Jetpack 6.x with cuda-compat-12-6 (AGX Orin, Dec 2024)
++#define CU_13_2_MASK_OFF_JETSON 0x624
++// 13.2 tested on Jetpack 7.2 (AGX Orin 64GB, Dec 2026). Found with a launch that has to
++// complete AND be confined; the upstream test also passes at 0x518 and 0x52c on this stack,
++// where the masked launch actually fails and the output buffer just stays zero.
+ 
+ // Used up through CUDA 11.8 in the stream struct
+ struct stream_sm_mask {
+@@ -374,6 +378,9 @@ void libsmctrl_set_stream_mask_ext(void* stream, uint128_t mask) {
+ 	case 12060:
+ 		hw_mask_v2 = (void*)(stream_struct_base + CU_12_6_MASK_OFF_JETSON);
+ 		break;
++	case 13020:
++		hw_mask_v2 = (void*)(stream_struct_base + CU_13_2_MASK_OFF_JETSON);
++		break;
+ #endif
+ 	}
+ 

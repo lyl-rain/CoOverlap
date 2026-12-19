@@ -1,0 +1,1247 @@
+--- a/pi05/online_policy.py
++++ b/pi05/online_policy.py
+@@ -206,3 +206,28 @@
+             if elapsed + overhead + float(tail) + self.margin <= self.period + EPS:
+                 best = max(best, int(count))
+         return best
++
++
++def outcomes(refreshes, unfinished, limit=4):
++    """Fractional rates. A completed v2 row must carry an actual swap stamp."""
++    n = len(refreshes) + len(unfinished)
++    valid = [r for r in refreshes if str(r.get('schema_version', 1)) != '2'
++             or r.get('t_swap_ms') not in (None, '')]
++    within = sum(int(r['k']) <= limit for r in valid)
++    return dict(started=n, completed_published=len(valid), within_plan=within,
++                within_plan_rate=within/n if n else None,
++                within_plan_completed_rate=within/len(valid) if valid else None,
++                completion_rate=len(valid)/n if n else None,
++                abandoned=sum(x['status']=='abandoned' for x in unfinished),
++                superseded=sum(x['status']=='superseded' for x in unfinished),
++                truncated=sum(x['status'] not in ('abandoned','superseded') for x in unfinished),
++                reader_censored=sum(r.get('t_consume_ms') in (None,'') for r in valid))
++
++
++def backlog(previous, row, period):
++    """Carry from the preceding observed tick, not this tick's injection."""
++    if previous is None or int(previous['period'])+1 != int(row['period']):
++        return ''
++    gap = (float(row['release_ms'])-float(previous['release_ms'])
++           if 'release_ms' in previous and 'release_ms' in row else period)
++    return max(0., float(previous['period_response_wall_ms'])-gap)
+--- a/pi05/replay_run.py
++++ b/pi05/replay_run.py
+@@ -69,12 +69,12 @@
+ tables, noise buffers) with its own captured graphs, both on the same model weights, so a publish costs no copy.
+ Every period the reader — the Expert job — binds, at its launch, to the version that is published at that moment
+ and keeps it for all its --steps steps; the refresh in progress builds another version from its input snapshot.
+-When the build's last sub-block has been seen done on the GPU (its own event, waited for before the period's join,
+-so the publish is not held back by the Expert job), the host publishes: from then on new readers bind to the built
+-version, and the one it replaces goes to a free list. §7.2's ready time is stamped there: T_ready = t_publish −
+-t_release, with t_release (the snapshot fixed), t_vlm_done (the last sub-block's event), t_publish (the host's
+-observation of that event, which the refreshes' CSV carries next to t_vlm_done as publish_obs_ms) and t_consume
+-(the first reader launch on the new version) all recorded. A version returns to the free list only through the
++Schema 2: t_vlm_done_ms estimates final GPU completion from the launch and CUDA elapsed time.
++t_publish_ms retains the host observation of that event. ready_wall_ms is the final join notification.
++t_swap_ms follows the published-slot assignment. t_bind_ms, t_launch_ms and t_action_ms refer to the first
++reader of that refresh generation. The first two are host timestamps, the last adds CUDA Expert duration
++to launch. All times above are relative to refresh release, not camera capture. Legacy t_consume_ms is
++launch minus t_publish_ms. A version returns to the free list only through the
+ gate: the next build acquires it, and waits (host-side, counted as gate_wait_ms) until every reader that had bound
+ to it has one GPU event behind it that has fired — §5.1's "旧缓冲等待所有读者的 GPU event 完成后才可复用". Every
+ period the reader's x_t is compared bitwise against the reference of the input its version was built from
+@@ -184,12 +184,13 @@
+ PLAN_COLUMNS = ["block", "execution", "vlm_tpcs", "expert_tpcs"]   # --co-run select's plan file
+ TPCS = 8  # the board's TPCs (16 SMs): the partition gives the VLM 1..7 and the Expert job the rest
+ # the §7.2 ready decomposition and the life cycle's counters, when --lifecycle is on (empty elsewhere)
+-LC_PERIOD_KEYS = ("reader_version", "build_version", "xt_ok")
+-LC_REFRESH_MARKS = ("t_vlm_done_ms", "t_publish_ms", "publish_obs_ms", "t_consume_ms", "gate_wait_ms")
+-LC_REFRESH_KEYS = ("build_version", "input", *LC_REFRESH_MARKS, "timeout", "restarted")
++LC_PERIOD_KEYS = ("reader_refresh", "reader_version", "build_version", "xt_ok")
++LC_REFRESH_MARKS = ("t_vlm_done_ms", "t_publish_ms", "publish_obs_ms", "t_consume_ms", "gate_wait_ms",
++                    "t_swap_ms", "t_bind_ms", "t_launch_ms", "t_action_ms")
++LC_REFRESH_KEYS = ("schema_version", "reader_censored", "first_action_period", "build_version", "input", *LC_REFRESH_MARKS, "timeout", "restarted")
+ # --co-run online: each period's decision in the periods' CSV; the refreshes' own figures in theirs
+ ONLINE_PERIOD_KEYS = ("tick", "loss_ms", "snapshot_ms", "d_ms", "decision_ms", "prefix", "status", "edge", "origin",
+-                      "pause", "reader_refresh", "obs_age_ms", "appended")
++                      "pause", "reader_refresh", "obs_age_ms", "appended", "inherited_ms", "both_done_ms")
+ ONLINE_REFRESH_KEYS = ("status", "pauses", "at_risk", "within_plan", "loss_ms", "decision_ms_median",
+                        "decision_ms_max", "t_action_ms")
+ 
+@@ -283,7 +284,7 @@
+     p.add_argument("--lifecycle", action="store_true",
+                    help="the KV's life cycle of §5.1 (the module's text): the two Blocks objects become two versions "
+                         "that publish and swap — the reader binds at its launch, the built version is published when "
+-                        "its last sub-block has been seen done on the GPU, and a version is reused only after every "
++                        "the final join has been observed, and a version is reused only after every "
+                         "reader that bound to it has a fired GPU event. Off (the default): the reader side's cache is "
+                         "built once and never changes, exactly as the batches before 2026-12-12 ran")
+     p.add_argument("--versions", type=int, default=2, choices=(2, 3),
+@@ -565,6 +566,7 @@
+         lc = self.lifecycle
+         previous = lc["published"]
+         lc["published"] = version
++        lc["swap_ns"] = time.perf_counter_ns()
+         lc["building"] = None
+         lc["free"].append(previous)
+ 
+@@ -643,10 +645,10 @@
+         event behind each Expert step. force_fixed (the witness period): every graph under the partition.
+         With the life cycle the job is the published version's (bound at this launch, fixed for its steps) and the
+         sub-blocks are the building version's; out carries reader_version, build_version, publish_ns (the host's
+-        observation of the last sub-block's event, stamped before the join so the publish is not held back by the
+-        Expert job) and xt_ok (the reader's x_t bitwise against its version's input's reference)."""
++        observation of the last sub-block's event, observed separately from the join before swapping slots) and xt_ok (the reader's x_t bitwise against its version's input's reference)."""
+         lc = self.lifecycle
+         reader_version = lc["published"] if lc is not None else None
++        bind_ns = time.perf_counter_ns() if lc is not None else None
+         reader = self.versions[reader_version] if lc is not None else self.expert
+         builder = (self.versions[lc["building"]] if lc is not None and lc["building"] is not None else self.vlm)
+         start, expert_done, end = timed(), timed(), timed()
+@@ -655,7 +657,7 @@
+         out = {"start": start, "expert_done": expert_done, "end": end, "marks": marks, "step_ends": step_ends,
+                "vlm_done": None, "returns": 0, "restricted": "",
+                "layers": sum(self.layers[name] for name in names),
+-               "reader_version": reader_version, "build_version": lc["building"] if lc is not None else None,
++               "bind_ns": bind_ns, "reader_version": reader_version, "build_version": lc["building"] if lc is not None else None,
+                "publish_ns": None, "xt_ok": None, "job_graph": not step_ends}
+         launch = time.perf_counter_ns()
+         with torch.no_grad():
+@@ -1088,6 +1090,26 @@
+     return proof
+ 
+ 
++def observe_swap(record, lc, began_ns):
++    """Host monotonic clock relative to refresh release. GPU event estimates stay separate."""
++    swap = (lc["swap_ns"] - began_ns) / 1e6
++    if not (record["t_publish_ms"] <= record["ready_wall_ms"] <= swap and
++            lc["published"] == record["build_version"]):
++        raise ValueError("invalid event/join/swap sequence")
++    record.update(schema_version=2, t_swap_ms=swap, t_bind_ms="", t_launch_ms="",
++                  t_action_ms="", first_action_period="", reader_censored=True)
++
++
++def observe_reader(record, m, generation, began_ns, period, expert_ms):
++    bind = (m["bind_ns"] - began_ns) / 1e6
++    launch = (m["launch"] - began_ns) / 1e6
++    if not (generation == record["refresh"] and m["reader_version"] == record["build_version"]
++            and record["reader_censored"] and record["t_swap_ms"] <= bind <= launch):
++        raise ValueError("invalid first reader generation or time")
++    record.update(t_bind_ms=bind, t_launch_ms=launch, t_action_ms=launch+expert_ms,
++                  first_action_period=period, reader_censored=False)
++
++
+ def timed_replay(replay, args, period_ms, arrive, plan):
+     """One timed replay under the clock -> the counted period rows, the lead-in's rows and the refresh rows.
+ 
+@@ -1096,7 +1118,7 @@
+     the counted periods start with a refresh released in their first one. `plan`: the sub-blocks of the refresh in
+     progress that the periods of one refresh take, in turn. With the life cycle the scratch refresh is dropped
+     unpublished (replay.discard_build), every counted refresh acquires its build version behind the readers' gate,
+-    a refresh completed on the GPU is published the moment its last sub-block's event is observed (t_publish,
++    a GPU completion is observed separately from the subsequent slot swap (t_publish,
+     §7.2's ready), and — with --refresh-restart — a refresh unfinished at release + k periods has its partial build
+     discarded once and rebuilt; §7.2: late is counted, nothing dropped, nothing re-timed."""
+     span = period_ms * 1e6  # ns
+@@ -1104,6 +1126,7 @@
+     lc = getattr(replay, "lifecycle", None)
+     rows, lead_in, refreshes, queue, current, j = [], [], [], [], None, 0
+     pending_consume = None
++    built_by = {}
+     while len(refreshes) < args.refreshes:
+         counted = j >= args.lead_in
+         if j == args.lead_in:
+@@ -1133,7 +1156,11 @@
+         m = replay.period(names)
+         launch, done, start, marks = m["launch"], m["done"], m["start"], m["marks"]
+         if lc is not None and pending_consume is not None:
+-            refreshes[pending_consume[0]]["t_consume_ms"] = (launch - pending_consume[1]) / 1e6
++            idx, observed, base = pending_consume
++            record = refreshes[idx]
++            record["t_consume_ms"] = (launch - observed) / 1e6
++            observe_reader(record, m, built_by[m["reader_version"]], base, j - args.lead_in,
++                           start.elapsed_time(m["expert_done"]))
+             pending_consume = None
+         if lc is not None:
+             lc["reader_done"][m["reader_version"]] = m["expert_done"]
+@@ -1157,6 +1184,7 @@
+                "returns": m["returns"], "restricted": m["restricted"],
+                "refresh": (current["release"] - args.lead_in) // arrive if current and counted else ""}
+         if lc is not None:
++            row["reader_refresh"] = built_by.get(m["reader_version"], "warm")
+             row["reader_version"] = m["reader_version"]
+             row["build_version"] = m["build_version"]
+             row["xt_ok"] = m["xt_ok"]
+@@ -1207,8 +1235,10 @@
+                                            "gate_wait_ms": current["gate_wait_ms"],
+                                            "timeout": missed, "restarted": current["restarted"]})
+                             refreshes.append(record)
+-                            pending_consume = (len(refreshes) - 1, m["publish_ns"])
++                            pending_consume = (len(refreshes) - 1, m["publish_ns"], began_ns)
+                             replay.publish(current["build_version"])
++                            observe_swap(record, lc, began_ns)
++                            built_by[current["build_version"]] = record["refresh"]
+                         else:
+                             refreshes.append(record)
+                         current = None
+@@ -1218,6 +1248,7 @@
+                     # unpublished, and that one the discard at the lead-in's end returns to the pool
+                     if lc is not None:
+                         replay.publish(current["build_version"])
++                        built_by[current["build_version"]] = "scratch"
+                     current = None
+         j += 1
+     return rows, lead_in, refreshes
+@@ -1235,7 +1266,7 @@
+     constructed time loss is taken once (--first-tick-loss; a pause does not bring a second one); then the policy is
+     asked for this period's work at the prefix reached and the time lost since the release beyond the modelled
+     release overhead, and the period runs it: the edge's sub-blocks beside the Expert job, or the Expert job alone (a
+-    pause). A refresh is published when its last sub-block's event is observed, as in the static replay; one the
++    pause). A refresh is published after the final join, as in the static replay; one the
+     policy finds without a path (NO_REFRESH_PATH) is abandoned in that period, unpublished. With --append, full-GPU
+     layers may follow both sides' completion inside the period. §7.2: late is counted, nothing dropped, nothing
+     re-timed."""
+@@ -1249,6 +1280,7 @@
+     later_ms = float(overheads.get("later_tick_ms", 0.0935835))     # and the later ones
+     every = args.release_every
+     rows, lead_in, refreshes, incomplete = [], [], [], []
++    from online_policy import backlog
+     began, built_by = {}, {}
+     current = pending_consume = None
+     j = 0
+@@ -1337,8 +1369,7 @@
+             expert_ms = start.elapsed_time(m["expert_done"])
+             record = refreshes[index]
+             record["t_consume_ms"] = (launch - publish_ns) / 1e6
+-            record["t_action_ms"] = (launch - began_ns) / 1e6 + expert_ms
+-            record["first_action_period"] = j - args.lead_in
++            observe_reader(record, m, built_by[m["reader_version"]], began_ns, j - args.lead_in, expert_ms)
+             record["first_action_expert_response_ms"] = (launch - began_ns) / 1e6 + expert_ms \
+                 - (j - args.lead_in - record["release_period"]) * period_ms
+             pending_consume = None
+@@ -1376,7 +1407,10 @@
+                # which refresh built the version this period's Expert job read, and how old it was at the release
+                "reader_refresh": reader_refresh,
+                "obs_age_ms": (release - began[reader_refresh]) / 1e6 if isinstance(reader_refresh, int) else "",
++               "both_done_ms": m.get("both_done_ms") if m.get("both_done_ms") is not None else "",
+                "appended": "+".join(m["appended"]) if m["appended"] else ""}
++        history = rows if counted else lead_in
++        row["inherited_ms"] = backlog(history[-1] if history else None, row, period_ms)
+         if lc is not None:
+             row["reader_version"], row["build_version"], row["xt_ok"] = m["reader_version"], m["build_version"], m["xt_ok"]
+         else:
+@@ -1431,6 +1465,7 @@
+                     if lc is not None:
+                         pending_consume = (len(refreshes) - 1, m["publish_ns"], began_ns)
+                         replay.publish(current["build_version"])
++                        observe_swap(record, lc, began_ns)
+                 else:
+                     # the lead-in's scratch refreshes build for real and publish when complete — as the static replay's
+                     if lc is not None:
+@@ -1460,7 +1495,8 @@
+     first = [r for r in rows if r["tick"] == 1]
+     started = len(refreshes) + len(incomplete)
+     ks = [r["k"] for r in refreshes]
+-    within = sum(k <= k_plan for k in ks)
++    from online_policy import outcomes
++    rates = outcomes(refreshes, incomplete, k_plan)
+     origins = {}
+     for origin in sorted({r["origin"] for r in rows if r["origin"]}):
+         group = [r for r in rows if r["origin"] == origin]
+@@ -1473,20 +1509,27 @@
+         "policy": args.policy, "first_tick_loss_ms": args.first_tick_loss, "append": args.append,
+         "refresh_release": args.refresh_release, "plan_periods": k_plan,
+         "first_tick": {"n": len(first), "expert_violations": late(first, "expert_on_time"),
++                       "expert_rate": late(first, "expert_on_time")/len(first) if first else None,
++                       "joint_rate": late(first, "on_time")/len(first) if first else None,
+                        "joint_violations": late(first, "on_time"),
+                        "wake_late_ms": dist(r["wake_late_ms"] for r in first),
+                        "loss_ms": dist(r["loss_ms"] for r in first),
+                        "snapshot_ms": dist(r["snapshot_ms"] for r in first),
+                        "decision_ms": dist(r["decision_ms"] for r in first)},
+         "periods": {"n": len(rows), "expert_violations": late(rows, "expert_on_time"),
++                    "expert_rate": late(rows, "expert_on_time")/len(rows) if rows else None,
++                    "joint_rate": late(rows, "on_time")/len(rows) if rows else None,
+                     "joint_violations": late(rows, "on_time"), "pauses": sum(int(r["pause"]) for r in rows)},
+         "refreshes_started": started, "refreshes_completed": len(refreshes),
+-        "completion_rate": len(refreshes) / started if started else None,
++        **rates,
+         "incomplete": dict(sorted(Counter(r["status"] for r in incomplete).items())),
+         "k_histogram": dict(sorted(Counter(ks).items())),
+-        "within_plan": within,
+-        "within_plan_rate": within / len(ks) if ks else None,
+-        "within_plan_of_started": within / started if started else None,
++        "within_plan_of_started": rates["within_plan_rate"],
++        "backlog_ms": dist(r["inherited_ms"] for r in rows),
++        "age_origin": "refresh_release",
++        "obs_release_age_ms": dist(r["obs_age_ms"] for r in rows),
++        **{key: dist(r.get(key) for r in refreshes) for key in
++           ("t_swap_ms", "t_bind_ms", "t_launch_ms", "ready_wall_ms")},
+         "pauses": dict(sorted(Counter(r["status"] for r in rows if r["pause"]).items())),
+         "refreshes_with_a_pause": sum(r["pauses"] > 0 for r in refreshes),
+         "origins": dict(sorted(Counter(r["origin"] for r in rows if r["origin"]).items())), "by_origin": origins,
+@@ -1564,12 +1607,14 @@
+         out["lifecycle"] = {
+             "readers_checked": sum(row["xt_ok"] is not None for row in rows),
+             "version_mismatches": sum(row["xt_ok"] is False for row in rows),
++            "schema_version": 2,
++            "reader_censored": sum(r.get("reader_censored", False) for r in refreshes),
+             "publishes": len(refreshes),
+             "refresh_timeouts": sum(r["timeout"] for r in refreshes),
+             "refresh_restarts": sum(r["restarted"] for r in refreshes),
+             "input_histogram": dict(sorted(Counter(r["input"] for r in refreshes).items())),
+             "build_version_histogram": dict(sorted(Counter(str(r["build_version"]) for r in refreshes).items())),
+-            **{f"refresh_{mark}": distribution(r[mark] for r in refreshes if r[mark] != "")
++            **{f"refresh_{mark}": distribution(r[mark] for r in refreshes if r.get(mark, "") != "")
+                for mark in LC_REFRESH_MARKS},
+         }
+         mismatches = out["lifecycle"]["version_mismatches"]
+@@ -1713,7 +1758,7 @@
+                   + f"; timeouts {life['refresh_timeouts']}, restarts {life['refresh_restarts']}, "
+                   f"gate wait median {life['refresh_gate_wait_ms']['median']:.3f} max {life['refresh_gate_wait_ms']['max']:.3f} ms",
+                   flush=True)
+-            print(f"    §7.2's ready = t_publish - t_release: median {publish['median']:.2f}  p99 {publish['p99']:.2f}  "
++            print(f"    legacy VLM observation t_publish_ms: median {publish['median']:.2f}  p99 {publish['p99']:.2f}  "
+                   f"max {publish['max']:.2f} ms; t_vlm_done median {life['refresh_t_vlm_done_ms']['median']:.2f}; the "
+                   f"publish observed {obs['median']:.3f} ms after the event; the first reader on the new version "
+                   f"{consume['median']:.3f} ms after t_publish (median)", flush=True)
+@@ -1733,17 +1778,19 @@
+                   f"{periods['joint_violations']}, pauses {periods['pauses']}", flush=True)
+             print(f"    refreshes: started {online['refreshes_started']}, completed {online['refreshes_completed']}, "
+                   f"unfinished {online['incomplete']}; k {online['k_histogram']}; within the plan's periods "
+-                  f"{online['within_plan']} = {rate} of the completed", flush=True)
++                  f"{online['within_plan']} = {rate} of the started", flush=True)
++            print(f"    published within plan among completions (fraction): {online['within_plan_completed_rate']}; "
++                  f"completion fraction {online['completion_rate']}; reader censored {online['reader_censored']}", flush=True)
+             print(f"    pauses by status {online['pauses']}, refreshes with a pause {online['refreshes_with_a_pause']}; "
+                   f"the periods' work by origin {online['origins']}", flush=True)
+             print("    each origin's Expert / joint violations: "
+                   + "; ".join(f"{k} {v['expert_violations']} / {v['joint_violations']}" for k, v in online["by_origin"].items()),
+                   flush=True)
+-            print(f"    KV ready (release -> publish) {say(online['kv_ready_ms'])} ms; the first action on the new KV "
++            print(f"    KV ready (legacy VLM observation) {say(online['kv_ready_ms'])} ms; slot swap {say(online['t_swap_ms'])} ms; first action "
+                   f"{say(online['t_action_ms'])} ms, its Expert job past its period in "
+                   f"{online['first_action_expert_violations']} refreshes", flush=True)
+             wake = run["wake_late_ms"]
+-            print(f"    the decision's own time {say(online['decision_ms'])} ms; backlog (wake_late, all periods) median "
++            print(f"    the decision's own time {say(online['decision_ms'])} ms; inherited backlog {say(online['backlog_ms'])} ms; launch lateness median "
+                   f"{wake['median']:.3f} p99 {wake['p99']:.3f} max {wake['max']:.3f} ms; the observation's age at the "
+                   f"release {say(online['observation_age_ms'])} ms; appended layers {online['appended_layers']}", flush=True)
+     print(f"\nwrote {out}: periods_P*.csv, leadin_P*.csv, refreshes_P*.csv"
+@@ -1806,7 +1853,7 @@
+             "layout_note": "direct-vs-openpi is bitwise False in the 561 layout by design (max |diff| 0.0994, "
+                            "results/20261210-k8-contract/check); the layout's cross-check is that batch's",
+             "rule": "a reader binds at its launch and keeps its version for the whole job; the built version is "
+-                    "published when its last sub-block's event is observed; a version is rebuilt only behind the "
++                    "published after the final join; a version is rebuilt only behind the "
+                     "gate of its readers' GPU events (§5.1), and §7.2's ready is t_publish - t_release"}
+ 
+ 
+--- /dev/null
++++ b/results/20261215-step4-prospective/design_v2.py
+@@ -0,0 +1,135 @@
++"""Pure offline configuration registry. No driver, fitting or automatic launch."""
++import csv
++import sys
++from pathlib import Path
++from statistics import median
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1] / '20261215-step53-model-planner'))
++from candidate_generator import valid_position
++
++CONDITIONS = ('10_step_graphs_startgate', 'cuda_event', 8)
++
++
++def read(path):
++    with path.open() as f:
++        return list(csv.DictReader(f))
++
++
++def key(c, prefix=True, conditions=CONDITIONS):
++    widths = list(map(int, c['block_layers'].split(',')))
++    names = c['group'].split(',')
++    sig = names[0] == 'siglip'
++    ids = [int(n.removeprefix('pg')) for n in names[int(sig):]]
++    if sum(widths) != 18 or min(widths) < 1 or any(i < 0 or i >= len(widths) for i in ids):
++        raise ValueError(c)
++    start = sum(widths[:ids[0]]) if ids else 0
++    parts = tuple(widths[i] for i in ids)
++    if ids and ids != list(range(ids[0], ids[0]+len(ids))):
++        raise ValueError('non-consecutive PG')
++    if prefix and not valid_position(sig, parts, start):
++        raise ValueError('SigLIP must precede PG0')
++    return start, parts, sig, int(c['q']), c['mode'], c['launch'], conditions
++
++
++def history(root):
++    index = {}
++    ds = root/'20261214-perf-model-dataset'
++    pairs = read(root/'20261214-return-pair/measured/return_pairs.csv')
++    for file in ['pair_k8_grid', 'pair_granularity_heldout', 'pair_split_return_heldout']:
++        for r in read(ds/(file+'.csv')):
++            if 'workload_type' in r and r['workload_type'] != 'two_segment_pg':
++                continue
++            sig = r.get('block_kind') == 'SigLIP'
++            start = 0 if sig else int(r['start_layer'])
++            parts = ((int(r['front_layers']), int(r['tail_layers'])) if 'front_layers' in r
++                     else () if sig else (int(r['layers']),))
++            cond = (r['expert_launch_mode'], r['timing_calibre'], 8)
++            q = int(r['vlm_tpcs'])
++            if int(r['expert_tpcs']) != (8 if r['mode']=='serial' else 8-q):
++                continue
++            name = r.get('workload_id') or r.get('case_id') or r.get('block_id')
++            launch = r.get('launch','pipeline')
++            joint = float(r['joint_p50'])
++            if 'return-pair' in r['source_batch'] and 'workload_id' in r:
++                raw = [x for x in pairs if x['config']==name.split('_')[0] and x['quota']==str(q)
++                       and x['mode']==r['mode'] and x['launch']==launch and x['blocks']=='pg1']
++                assert len(raw)==int(r['n'])
++                joint = median(float(x['joint_done_ms']) for x in raw)
++                assert abs(joint-float(r['joint_p50'])) < .006
++            index[start,parts,sig,q,r['mode'],launch,cond] = (name,joint)
++    v = root/'20261214-v6-prospective'
++    for name,r in {x['config_id']:x for x in read(v/'v6_predictions_frozen.csv')}.items():
++        (v/(name+'.passed')).read_bytes()
++        raw = read(v/name/'pairs.csv')
++        assert len(raw)==30 and all(x['quota']==r['vlm_tpcs'] and x['launch']=='pipeline'
++                                    and x['mode']==r['mode'] and x['vlm_blocks']=='pg1' for x in raw)
++        index[int(r['start_layer']),(int(r['layers']),),False,int(r['vlm_tpcs']),r['mode'],'pipeline',CONDITIONS] = (
++            name,median(float(x['makespan_ms']) for x in raw))
++    return index
++
++
++def choose(candidates, used, target, lo, hi):
++    possible = [x for x in candidates if lo <= x['dt'] <= hi and x['dt']*target > 0
++                and (x['split'],x['q']) not in used]
++    if not possible:
++        return None
++    best = min(possible,key=lambda x:(abs(x['dt']-target),x['split'],x['q']))
++    used.add((best['split'],best['q']))
++    return best
++
++
++def corun(gain):
++    return gain > 1.0
++
++
++
++def completed(root):
++    prior = history(root)
++    s4 = root/'20261215-step4-prospective'
++    for c in read(s4/'cells.csv'):
++        folder = s4/'board'/c['window']
++        raw = [r for r in read(folder/'pairs.csv') if r['mode']==c['mode'] and r['launch']==c['launch']
++               and r['quota']==('' if c['mode']=='serial' else c['q'])]
++        if len(raw)==30:
++            # Local, non-prefix timing is indexed at its true start, never as a valid prefix.
++            prior[key(c,False)] = (c['cell'],median(float(r['makespan_ms']) for r in raw))
++    return prior
++
++
++def generate(root, predict_dt):
++    """First-round draft only. Exclude prior keys in either arm of a paired design."""
++    past = completed(root)
++    seen = set(past)
++    windows = []
++    def add(name, widths, group, q, modes, launch):
++        cell = dict(name=name,block_layers=','.join(map(str,widths)),group=group,q=q,
++                    modes=','.join(modes),launch=launch,launcher_q=1 if q==8 else q,warmup=5,iters=30)
++        keys = [key(dict(cell,mode=m)) for m in modes]
++        if any(k in seen for k in keys):
++            return False
++        seen.update(keys)
++        windows.append(cell)
++        return True
++
++    for n,quotas in [(3,(1,2,3,4,8)),(4,(3,4))]:
++        for q in quotas:
++            add(f'C1-sig{n}-q{q}',[n,18-n],'siglip,pg0',q,['serial' if q==8 else 'fixed'],'pipeline')
++    pool = []
++    for q in range(1,8):
++        for front in range(1,16):
++            for tail in range(1,min(4,16-front)+1):
++                widths = [2,front,tail]+([16-front-tail] if front+tail<16 else [])
++                cell = dict(block_layers=','.join(map(str,widths)),group='pg1,pg2',q=q,launch='stepwise')
++                if any(key(dict(cell,mode=m)) in seen for m in ('fixed','return')):
++                    continue
++                pool.append(dict(q=q,split=f'{front}+{tail}',widths=widths,dt=predict_dt(front,tail,q)))
++    used,slots = set(),[]
++    for i,(lo,hi,target) in enumerate([(0,2,1),(2,5,3.5),(-2,0,-1),(-5,-2,-3.5)],1):
++        available = [x for x in pool if (x['dt']>2 if lo==2 else x['dt']< -2 if hi==-2 else True)]
++        c = choose(available,used,target,lo,hi)
++        name = f'C4-probe-{i}'
++        if c:
++            assert add(name,c['widths'],'pg1,pg2',c['q'],['fixed','return'],'stepwise')
++        slots.append(dict(target_ms=target,name=name if c else '',status='probe' if c else 'missing',
++                          dt_ms=c['dt'] if c else None))
++    return windows,slots,pool
+--- a/results/20261215-step53-model-planner/candidate_generator.py
++++ b/results/20261215-step53-model-planner/candidate_generator.py
+@@ -9,6 +9,10 @@
+ END = TOTAL_LAYERS + 1
+ SERIAL, FIXED, STEPWISE, RETURN = "Serial", "Fixed", "Fixed-stepwise", "Return-stepwise"
+ MODES = (SERIAL, FIXED, STEPWISE, RETURN)
++
++
++def valid_position(siglip, parts, pg_start):
++    return not (siglip and parts and pg_start != 0)
+ 
+ 
+ @dataclass(frozen=True)
+@@ -89,7 +93,7 @@
+     def add(source, mode, q, pg_start, siglip, parts):
+         # The planner starts SigLIP at chain prefix 0; a mixed cell that skips PG0
+         # cannot establish coverage for that chain edge.
+-        if siglip and parts and pg_start != 0:
++        if not valid_position(siglip, parts, pg_start):
+             return
+         start = 0 if siglip else pg_start + 1
+         end = pg_start + sum(parts) + 1
+--- a/results/20261216-step61-static-plans/bp_table.py
++++ b/results/20261216-step61-static-plans/bp_table.py
+@@ -1,6 +1,6 @@
+ #!/usr/bin/env python3
+ """Step 6.1's tables, read on the Mac after the batch (results/20261216-step61-static-plans): every window that passed
+-its check, the pairs the batch was built for, the chain of Step 6.4 (T_VLM, T_switch, T_consume, T_action) and the
++its check, the pairs the batch was built for, the chain of Step 6.4 (T_VLM, T_join, T_consume, T_action) and the
+ frozen predictions against what the board did. Works on whatever windows are there (a partial batch reads as such).
+ 
+     bp_table.py [the batch folder] [--no-figures]       (the tree's Python with matplotlib for the figures)
+@@ -12,17 +12,17 @@
+     bp_refresh.csv      a row a (window, refresh, tick): the predicted and measured ends of a refresh's periods
+     bp_fig_periods.png  every counted period's main mark against the budget, window by window (pairwise coloured)
+     bp_fig_slack.png    per kind of period, the slack left to the deadline (p50 and p99), measured against the fit
+-    bp_fig_chain.png    the chain per plan at each budget: T_VLM, T_switch, T_consume, T_action against k*P
++    bp_fig_chain.png    the chain per plan at each budget: T_VLM, T_join, T_consume, T_action against k*P
+ Definitions (the tool's marks; four are this batch's):
+ - the main mark = period_response_wall_ms: r_j -> the host's completion notice. A violation: it is over the budget.
+   An Expert violation: expert_on_time false (the Expert job done after the deadline, by events).
+ - inherited / own: a violating period launched more than 0.5 ms after its release was held back by the periods before
+   it — "inherited"; one launched on time that is still over the budget is the period's "own".
+ - T_VLM = t_vlm_done_ms (the refresh's release -> its last VLM event, by events); the observation = t_publish_ms
+-  (the host's seeing of that event). T_switch = ready_wall_ms (the release -> the host's notice of the last period,
++  (the host's seeing of that event). T_join = ready_wall_ms (the release -> the host's notice of the last period,
+   both sides joined: the version switch call follows it — the tool stamps no time of its own there).
+   T_consume = t_publish_ms + t_consume_ms (the first reader launch on the new version). T_action = T_consume + that
+-  period's Expert response (the first action chunk computed on the new KV). The observation age of that chunk,
++  period's Expert GPU duration (the first action chunk computed on the new KV). The observation age of that chunk,
+   A = T_action (the refresh's release being its input's snapshot).
+ """
+ import argparse
+@@ -104,15 +104,18 @@
+     w["foreign_samples"] = len([x for x in foreign.read_text().splitlines() if x.strip()]) if foreign.exists() else 0
+     warm = run.get("warm_up") or {}
+     w["warm_expert_median"] = (warm.get("expert_ms") or {}).get("median")
+-    # the chain, per refresh: T_VLM, the observation, T_switch, T_consume, T_action
++    # the chain, per refresh: T_VLM, the observation, T_join, T_consume, T_action
+     by_index = {int(r["period"]): r for r in periods}
+     tvlm, tpub, tsw, tcon, tact, mism = [], [], [], [], [], 0
++    swaps = [float(r["t_swap_ms"]) for r in refreshes if r.get("t_swap_ms")]
+     for r in refreshes:
+         i = int(r["refresh"])
+         if r["t_consume_ms"] == "":
+-            continue                       # the last refresh has no reader
+-        first = by_index.get((i + 1) * k)
+-        if first is None or int(first["reader_version"]) != int(r["build_version"]):
++            if int(r["ready_period"]) + 1 in by_index:
++                raise ValueError("missing first reader")
++            continue
++        first = by_index.get(int(r["ready_period"]) + 1)
++        if first is None or int(first["refresh"]) != i + 1 or int(first["reader_version"]) != int(r["build_version"]):
+             mism += 1                     # the first period after this refresh does not read what it built: the chain is broken here
+             continue
+         tvlm.append(float(r["t_vlm_done_ms"]))
+@@ -120,11 +123,21 @@
+         tsw.append(float(r["ready_wall_ms"]))
+         consume = float(r["t_publish_ms"]) + float(r["t_consume_ms"])
+         tcon.append(consume)
+-        tact.append(consume + float(first["expert_response_ms"]))
+-    w.update(chain_broken=mism, chain_n=len(tact),
++        action = consume + float(first["expert_ms"])
++        check = float(first["release_ms"]) - float(by_index[int(r["release_period"])]["release_ms"]) + float(first["expert_response_ms"])
++        if abs(action - check) > 1e-5:
++            raise ValueError("launch and release clocks disagree")
++        if r.get("schema_version") == "2" and not (
++                first["reader_refresh"] == r["refresh"] and
++                float(r["t_publish_ms"]) <= float(r["ready_wall_ms"]) <= float(r["t_swap_ms"])
++                <= float(r["t_bind_ms"]) <= float(r["t_launch_ms"]) and
++                abs(consume-float(r["t_launch_ms"])) < 1e-5 and abs(action-float(r["t_action_ms"])) < 1e-5):
++            raise ValueError("invalid reader generation or timestamps")
++        tact.append(action)
++    w.update(chain_broken=mism, chain_n=len(tact), t_swap_p50=q(swaps, .5) if swaps else None,
+              t_vlm_p50=q(tvlm, 0.5), t_vlm_p99=q(tvlm, 0.99),
+              t_publish_p50=q(tpub, 0.5), t_publish_p99=q(tpub, 0.99), publish_obs_p50=q([float(r["publish_obs_ms"]) for r in refreshes], 0.5),
+-             t_switch_p50=q(tsw, 0.5), t_switch_p99=q(tsw, 0.99),
++             t_join_p50=q(tsw, 0.5), t_join_p99=q(tsw, 0.99),
+              t_consume_p50=q(tcon, 0.5), t_consume_max=max(tcon) if tcon else float("nan"),
+              t_action_p50=q(tact, 0.5), t_action_p99=q(tact, 0.99), t_action_max=max(tact) if tact else float("nan"))
+     w["first_read_pred_ms"] = k * P
+@@ -215,12 +228,12 @@
+     for title, plans, budgets in groups:
+         say("-" * 120)
+         say(title)
+-        say(f"{'window':22s} {'k':>1s} {'违约':>9s} {'Expert违约':>10s} {'积压max':>8s} | {'主指标 p50 / p99 / max (ms)':30s} | {'T_VLM':>8s} {'观测':>8s} {'T_switch':>8s} {'T_consume':>9s} {'T_action':>8s} | {'时钟':>4s} {'外来':>4s}")
++        say(f"{'window':22s} {'k':>1s} {'违约':>9s} {'Expert违约':>10s} {'积压max':>8s} | {'主指标 p50 / p99 / max (ms)':30s} | {'T_VLM':>8s} {'观测':>8s} {'T_join':>8s} {'T_consume':>9s} {'T_action':>8s} | {'时钟':>4s} {'外来':>4s}")
+         for w in windows:
+             if w["plan"] in plans and w["budget_ms"] in budgets:
+                 say(f"{w['window']:22s} {w['k']:1d} {w['violations']:4d} ({w['violation_pct']:4.1f}%) {w['expert_violations']:10d} "
+                     f"{fmt(w['wake_max']):>8s} | {fmt(w['wall_p50'])} / {fmt(w['wall_p99'])} / {fmt(w['wall_max']):>7s}      | "
+-                    f"{fmt(w['t_vlm_p50']):>8s} {fmt(w['t_publish_p50']):>8s} {fmt(w['t_switch_p50']):>8s} {fmt(w['t_consume_p50']):>9s} {fmt(w['t_action_p50']):>8s} | "
++                    f"{fmt(w['t_vlm_p50']):>8s} {fmt(w['t_publish_p50']):>8s} {fmt(w['t_join_p50']):>8s} {fmt(w['t_consume_p50']):>9s} {fmt(w['t_action_p50']):>8s} | "
+                     f"{'ok' if w['clock_ok'] else 'NOT':>4s} {w['foreign_samples']:4d}")
+         say("  per kind of period (window: kind @q: main mark p50 / p99 / max; Expert response p50 / max; VLM end p50; Full-72/abs fit J / E / U; measured − fit of the main mark):")
+         for r in kinds_all:
+@@ -257,7 +270,7 @@
+             last_b = med([r["expert_p50"] for r in kind_by.get((b, P), []) if r["tick"] == k])
+             say(f"  {title}, P = {P} ({len(wa)} 对 {len(wb)} 窗): 观测时刻 Δ {obs_a:+.2f} ms (预测 {dU['Full-72/abs']:+.2f} / {dU['five-max']:+.2f});  "
+                 f"末拍 Expert 响应 Δ {last_a - last_b:+.2f} ms (预测 {dE['Full-72/abs']:+.2f} / {dE['five-max']:+.2f});  "
+-                f"T_switch Δ {med([w['t_switch_p50'] for w in wa]) - med([w['t_switch_p50'] for w in wb]):+.2f};  "
++                f"T_join Δ {med([w['t_join_p50'] for w in wa]) - med([w['t_join_p50'] for w in wb]):+.2f};  "
+                 f"首次读取 {med([w['t_consume_p50'] for w in wa]):.2f} 对 {med([w['t_consume_p50'] for w in wb]):.2f} (都是 {k}P = {k * P});  "
+                 f"首个动作 Δ {med([w['t_action_p50'] for w in wa]) - med([w['t_action_p50'] for w in wb]):+.2f}")
+             say(f"      观测逐窗 {[round(w['t_publish_p50'], 2) for w in wa]} 对 {[round(w['t_publish_p50'], 2) for w in wb]};  末拍主指标 p99 "
+@@ -286,8 +299,8 @@
+             f"VLM Δ {min(x['Full-72/abs:dU'] for x in rs):+6.2f} … {max(x['Full-72/abs:dU'] for x in rs):+6.2f}")
+     say("")
+     say("7. 定义: 主指标 = period_response_wall_ms (r_j → 主机完成通知); 违约 = 超过预算; Expert 违约 = expert_on_time 为假; inherited = 启动晚于释放 0.5 ms 以上的违约周期, own = 按时启动仍超时;")
+-    say("   T_VLM = t_vlm_done_ms; 观测 = t_publish_ms (主机看到最后一个 VLM 事件); T_switch = ready_wall_ms (两路汇合、主机通知; 版本切换调用紧随其后, 工具不为它单独打时间戳);")
+-    say("   T_consume = t_publish_ms + t_consume_ms (新版本的首次读者启动); T_action = T_consume + 该周期的 Expert 响应 (新 KV 上算出的第一个动作块); 时钟 = 窗内采样是否全为锁定频率.")
++    say("   T_VLM = t_vlm_done_ms; 观测 = t_publish_ms (主机看到最后一个 VLM 事件); T_join = ready_wall_ms (两路汇合、主机通知; 版本切换调用紧随其后, 旧版无独立切换时间戳);")
++    say("   T_consume = t_publish_ms + t_consume_ms (新版本的首次读者启动); T_action = T_consume + 该周期的 Expert GPU 时长 (新 KV 上算出的第一个动作块); 时钟 = 窗内采样是否全为锁定频率.")
+     with (folder / "bp_windows.csv").open("w", newline="") as f:
+         wr = csv.DictWriter(f, fieldnames=list(windows[0]))
+         wr.writeheader()
+--- a/results/20261216-step62-online/on.py
++++ b/results/20261216-step62-online/on.py
+@@ -112,7 +112,8 @@
+ 
+ 
+ def windows(group=None):
+-    out = list(csv.DictReader(open(table("on_windows_frozen.csv"))))
++    with table("on_windows_frozen.csv").open() as f:
++        out = list(csv.DictReader(f))
+     return [w for w in out if group is None or w["group"] == group]
+ 
+ 
+@@ -126,8 +127,8 @@
+ def arguments(name, locked=True):
+     """The replay_run.py options of window `name`: m3's fixed ones under the single-layer split, and the online mode's."""
+     w = window(name)
+-    if w["budget_ms"] != f"{PERIOD:g}" or w["release"] != "after" and not w["release"].startswith("every:"):
+-        raise SystemExit(f"{name}: this batch's windows run at P = {PERIOD:g} ms with --refresh-release after or every:N")
++    if float(w["budget_ms"]) != policy().period or w["release"] != "after" and not w["release"].startswith("every:"):
++        raise SystemExit(f"{name}: this batch's windows run at P = {policy().period:g} ms with --refresh-release after or every:N")
+     if w["append"] != "none" and w["policy"] not in ("layers", "full"):
+         raise SystemExit(f"{name}: an append takes the layers or full policy (replay_run.py refuses the other two)")
+     options = ["--layout", m3.LAYOUT, "--num-steps", str(m3.STEPS), "--steps", str(m3.STEPS),
+@@ -136,6 +137,8 @@
+                "--co-run", "online", "--online-table", str(table("online_table.json")), "--policy", w["policy"],
+                "--first-tick-loss", w["loss_ms"], "--online-quotas", ",".join(str(q) for q in quotas()),
+                "--refresh-release", w["release"], "--append", w["append"]]
++    if w.get("alternating_inputs")=="True":
++        options.append("--alternating-inputs")
+     return options + (["--expect-clocks", m3.CLOCKS_OPTION] if locked else [])
+ 
+ 
+@@ -224,7 +227,10 @@
+ 
+ def rows_of(folder, name, period_ms):
+     path = folder / f"{name}_P{period_ms:g}.csv"
+-    return list(csv.DictReader(open(path))) if path.exists() else []
++    if not path.exists():
++        return []
++    with path.open() as f:
++        return list(csv.DictReader(f))
+ 
+ 
+ def kind_of(names):
+@@ -243,7 +249,7 @@
+     rows, failed = m3.check(folder, "fixed", period_ms, untimed=untimed)
+     rows = [(i + 1,) + r[1:] for i, r in enumerate(r for r in rows if r[1] in KEPT)]   # m3's rows, numbered on
+     failed = [r for r in rows if not r[4] and r[5]]         # among them the ones that must and do not hold
+-    summary = json.load(open(folder / "summary_replay.json"))
++    summary = json.loads((folder / "summary_replay.json").read_text())
+     env = summary["environment"]
+     runs = list(summary["runs"].values())
+     run = runs[0] if runs else {}
+@@ -287,6 +293,10 @@
+     # every period's work is the table's decision at that period's (prefix, d)
+     off, executed, origins = [], Counter(), Counter()
+     for r in periods + lead:
++        if r["status"] == "IDLE":
++            if not every or r["refresh"] or r["appended"] or r["blocks"] or int(r["layers"]):
++                off.append(f"#{r['period']}: invalid idle")
++            continue
+         prefix, d = int(r["prefix"]), float(r["d_ms"])
+         try:
+             dec = one.decide(w["policy"], prefix, d)
+@@ -305,14 +315,49 @@
+             e = dec["edge"]
+             side = ("serial", m3.BOARD["tpcs"], m3.BOARD["tpcs"]) if e.q == m3.BOARD["tpcs"] else ("co-run", e.q, m3.BOARD["tpcs"] - e.q)
+             marks = ("0" if e.q == m3.BOARD["tpcs"] else "1") * (e.j - e.i) + "0" * len(appended)
+-            if names != BLOCKS[prefix:e.j] + appended or (r["execution"], int(r["vlm_tpcs"]), int(r["expert_tpcs"])) != side \
++            stop = e.j + len(appended)
++            legal = stop <= online_policy.END and appended == BLOCKS[e.j:stop]
++            if append != "none" and side[0] == "co-run" and e.j < online_policy.END:
++                at = float(r.get("both_done_ms") or -1)
++                cost = float(w.get("append_overhead_ms", 1.0))
++                legal = (legal and at >= 0 and float(on.get("append_overhead_ms", -1)) == cost
++                         and (not appended or at < float(r["period_response_wall_ms"]))
++                         and one.append(append, e.j, at, cost) == len(appended))
++            else:
++                legal = legal and not appended
++            if not legal or names != BLOCKS[prefix:e.j] or r["pause"] != "0" or (r["execution"], int(r["vlm_tpcs"]), int(r["expert_tpcs"])) != side \
+                     or r["restricted"] != marks or int(r["layers"]) != e.layers + len(appended) or int(r["n_blocks"]) != e.j - e.i:
+                 off.append(f"#{r['period']}: {r['blocks']} 追加 {r['appended']} 跑了 {r['execution']} {r['vlm_tpcs']}/{r['expert_tpcs']}，"
+                            f"restricted {r['restricted']}；该边是 {'+'.join(BLOCKS[prefix:e.j])} @ {side[1]}/{side[2]}")
+             executed[f"{e.id}"] = executed.get(e.id, 0) + 1
+-        elif names or appended or (r["execution"], int(r["vlm_tpcs"]), int(r["expert_tpcs"])) != ("serial", m3.BOARD["tpcs"], m3.BOARD["tpcs"]) \
++        elif names or appended or int(r["n_blocks"]) or (r["execution"], int(r["vlm_tpcs"]), int(r["expert_tpcs"])) != ("serial", m3.BOARD["tpcs"], m3.BOARD["tpcs"]) \
+                 or r["restricted"] or int(r["layers"]) or r["pause"] != "1":     # the tool writes the pause flag as 0/1
+             off.append(f"#{r['period']}: 暂停 {r['status']} 应是 Expert 任务独占，记录 {r['blocks']} {r['execution']} {r['vlm_tpcs']}/{r['expert_tpcs']}")
++    # Prefix conservation across a pause, an append, or the final period.
++    complete = {r["refresh"]: r for r in refresh}
++    for group in (periods, lead):
++        next_prefix = 0
++        for r in group:
++            if r["status"] == "IDLE":
++                continue
++            if r["tick"] == "1":
++                next_prefix = 0
++            if int(r["prefix"]) != next_prefix:
++                off.append(f"#{r['period']}: skipped or repeated prefix")
++            next_prefix += int(r["n_blocks"]) + (len(r["appended"].split("+")) if r["appended"] else 0)
++            if group is periods and r["refresh"] in complete:
++                end = complete[r["refresh"]]
++                if ((int(r["period"]) == int(end["ready_period"])) != (next_prefix == online_policy.END)
++                        or int(r["tick"]) != int(r["period"]) - int(end["release_period"]) + 1
++                        or r["build_version"] != end["build_version"]):
++                    off.append(f"#{r['period']}: inconsistent build or END")
++    totals = Counter()
++    for r in periods:
++        if r["appended"]:
++            totals[r["refresh"]] += len(r["appended"].split("+"))
++    for key, rec in complete.items():
++        if totals[key] != int(rec["appended_layers"]):
++            off.append(f"#{key}: appended count")
+     top = sorted(executed.items(), key=lambda kv: -kv[1])[:4]
+     row("查: 每拍按策略执行",
+         "每个周期（计费与预热）的状态、边、来源 = 决策表在该拍 (prefix, d) 的决定；发射的边 = 它的子块按它的配额执行"
+@@ -377,15 +422,55 @@
+         not off and coverage == wanted and bool(sides))
+ 
+     # the readers and the first use of a new KV
+-    readers = refresh[:-1]        # the last refresh's first reader is never launched
+-    off = [f"刷新 {r['refresh']}" for r in readers if r["t_consume_ms"] in ("", None) or float(r["t_consume_ms"]) < 0
+-           or r["t_action_ms"] in ("", None) or int(r["first_action_period"]) != int(r["release_period"]) + int(r["k"])]
++    readers, off = [], []
++    by_period = {int(t["period"]): t for t in periods}
++    ready = {int(r["ready_period"]): r for r in refresh}
++    if len(complete) != len(refresh) or len(ready) != len(refresh) or set(complete).intersection(r["refresh"] for r in unfinished):
++        off.append("duplicate or unpublished generation")
++    if w.get("alternating_inputs")=="True":
++        if not env["lifecycle"].get("alternating_inputs") or any(
++                r["input"] != "AB"[int(r["refresh"])%2] for r in refresh):
++            off.append("input generation")
++    latest = None
++    for t in periods:
++        if latest is not None:
++            if (t["reader_refresh"],t["reader_version"]) != (latest["refresh"],latest["build_version"]):
++                off.append("reader slot or generation")
++        elif t["reader_refresh"] not in ("warm","scratch"):
++            off.append("unpublished generation")
++        latest = ready.get(int(t["period"]),latest)
++    for rec in refresh:
++        try:
++            end = int(rec["ready_period"])
++            tail = by_period[end]
++            first = by_period.get(end+1)
++            offset = (end-int(rec["release_period"]))*period_ms
++            event, joined, swap = map(float,(rec["t_publish_ms"],rec["ready_wall_ms"],rec["t_swap_ms"]))
++            if not (rec["schema_version"]=="2" and event <= joined <= swap and tail["refresh"]==rec["refresh"]
++                    and abs(joined-offset-float(tail["period_response_wall_ms"]))<1e-5
++                    and (not tail["appended"] or event > offset+float(tail["both_done_ms"]))):
++                off.append("event/join/swap")
++            if first is None:
++                if rec["reader_censored"]!="True" or any(rec[k] for k in
++                        ("t_consume_ms","t_bind_ms","t_launch_ms","t_action_ms","first_action_period")):
++                    off.append("invalid censoring")
++                continue
++            readers.append(rec)
++            launch = float(rec["t_launch_ms"])
++            if not (rec["reader_censored"]=="False" and int(rec["first_action_period"])==end+1
++                    and swap <= float(rec["t_bind_ms"]) <= launch
++                    and abs(launch-event-float(rec["t_consume_ms"]))<1e-5
++                    and abs(launch-offset-period_ms-float(first["wake_late_ms"]))<1e-5
++                    and abs(float(rec["t_action_ms"])-launch-float(first["expert_ms"]))<1e-5):
++                off.append("inconsistent first reader clock")
++        except (KeyError, TypeError, ValueError):
++            off.append("missing reader or timestamps")
+     off += [f"#{r['period']}" for r in periods if r["xt_ok"] != "True"]
+     actions = dist(r["first_action_expert_response_ms"] for r in refresh)
+     row("查: 读者与新 KV 的首次使用",
+         f"每个周期校验读者的版本（错配 0）；除最后一个刷新外，新 KV 的首个读者在 k·P 后的那一拍发射，记下消费时刻与动作生成时间",
+         f"校验 {life.get('readers_checked')} / {run.get('periods')} 个周期，错配 {life.get('version_mismatches')}；x_t 逐拍相等 "
+-        f"{sum(r['xt_ok'] == 'True' for r in periods)} / {len(periods)}；首个读者 {len(refresh) - int(bool(refresh))} 个刷新在案，{bad_list(off)}；"
++        f"{sum(r['xt_ok'] == 'True' for r in periods)} / {len(periods)}；首个读者 {len(readers)} 个刷新在案，{bad_list(off)}；"
+         f"新 KV 上首个动作的 Expert 响应 {say(actions, 2)} ms",
+         not off and life.get("version_mismatches") == 0 and life.get("readers_checked") == len(periods) and bool(periods))
+ 
+@@ -436,12 +521,12 @@
+     if expected is not None and expected["completed"]:
+         p0 = expected["periods"][0]
+         exp_text = (f"首拍 {p0['edge'].split('/')[1] if p0['edge'] else p0['status']}（{p0['origin']}），k = {expected['k']}，"
+-                    f"KV 就绪 {expected['kv_ready_ms']:.2f}，首个动作 {expected['first_action_ms']:.2f} ms；每次刷新 Expert 超期 "
++                    f"VLM 末事件观测 {expected['kv_ready_ms']:.2f}，首个动作 {expected['first_action_ms']:.2f} ms；每次刷新 Expert 超期 "
+                     f"{expected['expert_late']} 拍、联合 {expected['joint_late']} 拍")
+     row("跑前预期（对照）", exp_text,
+         f"首拍决策 {got['first_decision']}；k {got['k']}；首拍 Expert 违约 {got['first_tick']['expert_rate']:.1f} %，全部周期 "
+         f"{got['periods']['expert_rate']:.1f} % / 联合 {got['periods']['joint_rate']:.1f} %；四周期保持 {got['within_plan_rate']:.1f} %；"
+-        f"KV 就绪 {say(got['kv_ready_ms'])}，首个动作 {say(got['t_action_ms'])} ms；暂停 {got['pauses']}", True, must=False)
++        f"VLM 末事件观测 {say(got['kv_ready_ms'])}，首个动作 {say(got['t_action_ms'])} ms；暂停 {got['pauses']}", True, must=False)
+     figures = {"window": name, "policy": w["policy"], "loss_ms": loss, **got, "kinds": kinds, "memory": memory,
+                "decision_ms": decisions, "snapshot_ms": dist(r["snapshot_ms"] for r in firsts),
+                "loss_taken_ms": dist(losses), "d_first_ms": dist(r["d_ms"] for r in firsts),
+@@ -456,19 +541,32 @@
+     time, the first action on the new KV."""
+     first = [r for r in periods if r["tick"] == "1"]
+     ks = [int(r["k"]) for r in refresh]
+-    started = len(refresh) + len(unfinished)
++    metrics = online_policy.outcomes(refresh, unfinished)
++    for key in ("within_plan_rate","within_plan_completed_rate","completion_rate"):
++        metrics[key] = 100*metrics[key] if metrics[key] is not None else float("nan")
++    inherited = [online_policy.backlog(a,b,PERIOD) for a,b in zip(periods,periods[1:])]
++    def launches():
++        for r in refresh:
++            if r.get("t_launch_ms"):
++                yield r["t_launch_ms"]
++            elif r.get("t_consume_ms") not in (None,""):
++                yield float(r["t_publish_ms"])+float(r["t_consume_ms"])
+ 
+     def rate(group, key):
+         return 100.0 * sum(r[key] != "True" for r in group) / len(group) if group else float("nan")
+ 
+     return {"first_tick": {"n": len(first), "expert_rate": rate(first, "expert_on_time"), "joint_rate": rate(first, "on_time")},
+             "periods": {"n": len(periods), "expert_rate": rate(periods, "expert_on_time"), "joint_rate": rate(periods, "on_time")},
+-            "k": histogram(ks), "k_median": quantile(ks, 0.5) if ks else None, "within_plan_rate": 100.0 * sum(k <= 4 for k in ks) / len(ks) if ks else float("nan"),
+-            "completion_rate": 100.0 * len(refresh) / started if started else float("nan"), "started": started,
++            "k": histogram(ks), "k_median": quantile(ks, 0.5) if ks else None, **metrics,
++            "obs_release_age_ms": dist(r.get("obs_age_ms") for r in periods),
++            "t_launch_ms": dist(launches()),
++            "t_bind_ms": dist(r.get("t_bind_ms") for r in refresh),
++            "t_swap_ms": dist(r.get("t_swap_ms") for r in refresh),
++            "ready_wall_ms": dist(r.get("ready_wall_ms") for r in refresh),
+             "pauses": dict(Counter(r["status"] for r in periods if r["pause"] == "1")),
+             "first_decision": Counter(f"{r['edge'].split('/')[1]}（{r['origin']}）" if r["edge"] else r["status"] for r in first).most_common(1)[0][0] if first else "—",
+             "kv_ready_ms": dist(r["t_publish_ms"] for r in refresh), "t_action_ms": dist(r["t_action_ms"] for r in refresh),
+-            "backlog_ms": dist(r["wake_late_ms"] for r in periods)}
++            "backlog_ms": dist(inherited), "wake_ms": dist(r["wake_late_ms"] for r in periods)}
+ 
+ 
+ def render(rows, failed, folder, name):
+--- a/results/20261216-step62-online/on_fixture.py
++++ b/results/20261216-step62-online/on_fixture.py
+@@ -158,7 +158,7 @@
+     world = of.World(REPLAY, decision_us=12.0)       # a decision costs the host 12 us
+     every = int(w["release"][6:]) if w["release"].startswith("every:") else None
+     _, rows, lead, refresh, incomplete, _ = world.run(policy, w["policy"], loss, refreshes=refreshes, lead_in=lead_in, jitter=0.25,
+-                                                       append=w["append"], release_every=every, refresh_release=w["release"])
++                                                       alternating_inputs=w.get("alternating_inputs")=="True", append=w["append"], release_every=every, refresh_release=w["release"])
+     if fault == "lead":
+         lead = lead[:-1]
+     else:
+@@ -166,7 +166,7 @@
+     figures = world.online_figures(rows, refresh, incomplete, world.args, len(policy.plan))
+     witness = proof(fault)
+ 
+-    doc = json.load(open(template / "summary_replay.json"))
++    doc = json.loads((template / "summary_replay.json").read_text())
+     env, old = doc["environment"], list(doc["runs"].values())[0]
+     run = {**copy.deepcopy(old), **world.summarize(rows, refresh, period_ms), "online": figures,
+            "lead_in_periods": len(lead),
+@@ -186,6 +186,7 @@
+                 "capture_seconds": 142.6, "memory": {"peak_rss_gib": 9.87, "torch_max_allocated_gib": 8.91, "torch_max_reserved_gib": 9.64},
+                 "kernels": env["kernels"].split(";")[0] + "; the online scheduler's replay: every sub-block's graphs under each quota of "
+                            "--online-quotas beside the unmasked ones; a period runs the edge the policy chose; every graph holds the smid witness"})
++    env["lifecycle"]["alternating_inputs"] = w.get("alternating_inputs")=="True"
+     if fault == "policy":
+         env["online"]["policy"] = {"fixed": "layers", "layers": "fixed"}.get(w["policy"], "fixed")
+     env["co_run"] = {"mode": "online", "vlm_tpcs": None, "expert_tpcs": None, "quotas": on.quotas(),   # as main() writes it: a quota a period
+@@ -201,6 +202,8 @@
+     if incomplete:
+         write_csv(folder / f"incomplete_P{period_ms:g}.csv", incomplete)
+     lines = log_lines(w, period_ms, len(rows), len(lead), len(refresh), witness["sides"], witness["coverage"], incomplete)
++    if w.get("alternating_inputs")=="True":
++        lines = [line.replace("inputs A only", "inputs A/B alternating") for line in lines]
+     if log:
+         text = "\n".join(m3_fixture.lock_lines(locked) + lines + (m3_fixture.restore_lines() if locked else []))   # a smoke: the board's own limits, read
+         folder.with_name(folder.name + ".log").write_text("# command: (the fixture's)\n" + text + "\n")
+--- a/results/20261216-step62-online/on_table.py
++++ b/results/20261216-step62-online/on_table.py
+@@ -19,7 +19,7 @@
+ - the perturbed first period: a refresh's tick 1 (the loss taken there). All periods: every counted period.
+ - KV ready = t_publish_ms (the refresh's release -> the host's seeing of its last VLM event, §7.2). The first action on
+   a new KV = t_action_ms (the release -> the first reader's launch + that period's Expert job).
+-- the four-period rate: completed refreshes with k <= 4 (the original plan's periods). The completion rate: completed
++- the four-period rate: completions published within 4 ticks divided by starts. The completion rate: completed
+   of started (an abandoned or superseded refresh counts as started, not completed).
+ """
+ import argparse
+@@ -61,13 +61,13 @@
+      lambda f, e: f"{f['periods']['joint_rate']:.1f} / {100 * e['joint_late'] / e['k']:.1f}"),
+     ("完整刷新周期数 k（中位数 {分布} / 预期）",
+      lambda f, e: f"{f['k_median']:g} {hist(f['k'])} / {e['k']:g}"),
+-    ("四周期保持率（%，k ≤ 4；实测 / 预期）",
++    ("启动中四拍内发布率（%，k ≤ 4；实测 / 预期）",
+      lambda f, e: f"{f['within_plan_rate']:.1f} / {100 if e['k'] <= 4 else 0:g}"),
+     ("有效刷新完成率（%，完成 / 开始；实测 / 预期）",
+      lambda f, e: f"{f['completion_rate']:.1f} / {100 if e['completed'] else 0:g}"),
+     ("暂停（每次刷新，按状态 / 预期每次刷新）",
+      lambda f, e: f"{sum(f['pauses'].values()) / max(1, f['started']):.2f} {hist(f['pauses'])} / {e['pauses']:g}"),
+-    ("KV 就绪时间（中位数 / p99；预期中位数，ms）",
++    ("VLM 末事件观测时间（中位数 / p99；预期中位数，ms）",
+      lambda f, e: f"{med_p99(f['kv_ready_ms'])} / {'—' if e['kv_ready_ms'] is None else format(e['kv_ready_ms'], '.1f')}"),
+     ("新 KV 上首个动作的时间（中位数 / p99；预期中位数，ms）",
+      lambda f, e: f"{med_p99(f['t_action_ms'])} / {'—' if e['first_action_ms'] is None else format(e['first_action_ms'], '.1f')}"),
+@@ -123,13 +123,18 @@
+                     "completed": f["started"] - f["unfinished"], "unfinished": f["unfinished"], "k": hist(f["k"]),
+                     "first_tick_expert_rate": f["first_tick"]["expert_rate"], "first_tick_joint_rate": f["first_tick"]["joint_rate"],
+                     "periods_expert_rate": f["periods"]["expert_rate"], "periods_joint_rate": f["periods"]["joint_rate"],
+-                    "within_plan_rate": f["within_plan_rate"], "completion_rate": f["completion_rate"], "pauses": hist(f["pauses"]),
++                    "within_plan_rate": f["within_plan_rate"],
++                    "within_plan_completed_rate": f["within_plan_completed_rate"],
++                    "abandoned": f["abandoned"], "superseded": f["superseded"], "truncated": f["truncated"],
++                    "reader_censored": f["reader_censored"], "swap_median": med(f["t_swap_ms"]),
++                    "bind_median": med(f["t_bind_ms"]), "launch_median": med(f["t_launch_ms"]),
++                    "join_median": med(f["ready_wall_ms"]), "release_age_median": med(f["obs_release_age_ms"]), "completion_rate": f["completion_rate"], "pauses": hist(f["pauses"]),
+                     "kv_ready_median": med(f["kv_ready_ms"]), "kv_ready_p99": "—" if f["kv_ready_ms"] is None else f"{f['kv_ready_ms']['p99']:.2f}",
+                     "first_action_median": med(f["t_action_ms"]), "first_action_p99": "—" if f["t_action_ms"] is None else f"{f['t_action_ms']['p99']:.2f}",
+                     "decision_p50": "—" if f["decision_ms"] is None else f"{f['decision_ms']['median']:.4f}",
+                     "decision_p99": "—" if f["decision_ms"] is None else f"{f['decision_ms']['p99']:.4f}",
+                     "decision_max": "—" if f["decision_ms"] is None else f"{f['decision_ms']['max']:.4f}",
+-                    "backlog_p99": f"{f['backlog_ms']['p99']:.2f}", "backlog_max": f"{f['backlog_ms']['max']:.2f}",
++                    "backlog_p99": "—" if not f["backlog_ms"] else f"{f['backlog_ms']['p99']:.2f}", "backlog_max": "—" if not f["backlog_ms"] else f"{f['backlog_ms']['max']:.2f}",
+                     "obs_age_median": med(f["observation_age_ms"]), "obs_age_p99": "—" if f["observation_age_ms"] is None else f"{f['observation_age_ms']['p99']:.1f}",
+                     "loss_taken_min": "—" if f["loss_taken_ms"] is None else f"{f['loss_taken_ms']['min']:.3f}",
+                     "loss_taken_max": "—" if f["loss_taken_ms"] is None else f"{f['loss_taken_ms']['max']:.3f}",
+@@ -145,7 +150,7 @@
+     L.append("首拍决策（每个刷新第 1 拍的边（来源）众数 / 预期）")
+     L += grid(windows, losses, lambda f, e: f"{f['first_decision']} / {e['periods'][0]['edge'].split('/')[1] if e['periods'][0]['edge'] else e['periods'][0]['status']}", 40)
+     L.append("")
+-    L.append("每窗的其余读数：未完成的刷新、首拍实际注入（最小–最大，ms）、积压（唤醒迟到的 p99 / max，ms）、观测年龄（中位数 / p99，ms）、图捕获与内存")
++    L.append("每窗的其余读数：未完成的刷新、首拍实际注入（最小–最大，ms）、继承积压（上拍越界的 p99 / max，ms）、释放时观测年龄（中位数 / p99，ms）、图捕获与内存")
+     for one in sorted(windows.values(), key=lambda x: (float(x["w"]["loss_ms"]), POLICIES.index(x["w"]["policy"]))):
+         f, r = one["figures"], next(x for x in out if x["window"] == one["w"]["window"])
+         L.append(f"  {one['w']['window']:22s} 未完成 {f['unfinished']}；注入 {r['loss_taken_min']}–{r['loss_taken_max']}；积压 {r['backlog_p99']} / {r['backlog_max']}；"
+@@ -178,13 +183,13 @@
+                      f"{kind['expert'] - exp:+7.3f}   {kind['n']} / {len(ref)}")
+         f = base["figures"]
+         L.append(f"  {base['w']['window']}：k {hist(f['k'])}，首拍 Expert 违约 {f['first_tick']['expert_rate']:.1f} %，全部周期 Expert {f['periods']['expert_rate']:.1f} %，"
+-                 f"KV 就绪 {med_p99(f['kv_ready_ms'])}，首个动作 {med_p99(f['t_action_ms'])} ms；图捕获 {base['env'].get('capture_seconds', '—')} s，"
++                 f"VLM 末事件观测 {med_p99(f['kv_ready_ms'])}，首个动作 {med_p99(f['t_action_ms'])} ms；图捕获 {base['env'].get('capture_seconds', '—')} s，"
+                  f"峰值 RSS {(base['env'].get('memory') or {}).get('peak_rss_gib', '—')} GiB")
+         L.append("  读法：差在 ±1 ms 内 = 单层图组合与块图等价（冻结时间的模型误差约 1 %，本表不替它定门槛；门槛由冒烟后写进 on.py 的粒度行）")
+     # 4. a row a window
+     L.append("")
+     L.append("每窗一行")
+-    L.append(f"  {'窗口':22s} 检查  周期  {'k':24s} 首拍E% 全周期E% 联合%  4拍%  完成%  KV就绪中位/p99   首个动作中位/p99   决策 p50/p99/max")
++    L.append(f"  {'窗口':22s} 检查  周期  {'k':24s} 首拍E% 全周期E% 联合%  4拍%  完成%  VLM观测中位/p99   首个动作中位/p99   决策 p50/p99/max")
+     for r in out:
+         L.append(f"  {r['window']:22s} {r['check']:4s} {r['periods']:5d}  {r['k']:24s} {r['first_tick_expert_rate']:6.1f} {r['periods_expert_rate']:8.1f} "
+                  f"{r['periods_joint_rate']:6.1f} {r['within_plan_rate']:6.1f} {r['completion_rate']:6.1f}  {r['kv_ready_median']:>7s} / {r['kv_ready_p99']:>7s}   "
+--- a/tests/online_fake.py
++++ b/tests/online_fake.py
+@@ -28,7 +28,7 @@
+ 
+ END = 19
+ TPCS = 8
+-FUNCTIONS = ("online_replay", "online_figures", "summarize", "slack", "chain_order", "distribution")
++FUNCTIONS = ("observe_reader", "observe_swap", "online_replay", "online_figures", "summarize", "slack", "chain_order", "distribution")
+ CONSTANTS = ("MAIN_MARK", "PERIOD_MARKS", "REFRESH_MARKS", "LC_REFRESH_MARKS", "ONLINE_PERIOD_KEYS", "ONLINE_REFRESH_KEYS")
+ 
+ 
+@@ -108,6 +108,9 @@
+         figures). `more`: append, append_overhead, release_every, refresh_release — as the tool's options."""
+         self.reset()
+         fake = self.fake = FakeReplay(self, policy, more.get("append", "none"), jitter, note)
++        if more.get("alternating_inputs"):
++            fake.lifecycle["inputs"] = True
++            fake.lifecycle["observations"]["B"] = "obsB"
+         args = {"refreshes": refreshes, "lead_in": lead_in, "first_tick_loss": float(loss), "append": "none",
+                 "append_overhead": 1.0, "release_every": None, "refresh_release": "after", "policy": name,
+                 "period_ms": [policy.period], "co_run": "online"}
+@@ -174,6 +177,7 @@
+         lc = self.lifecycle
+         lc["free"].append(lc["published"])
+         lc["published"], lc["building"] = version, None
++        lc["swap_ns"] = self.world.now
+         self.publishes.append(version)
+ 
+     def discard_build(self):
+@@ -210,6 +214,9 @@
+             solo = self.policy.solo(prefix if prefix is not None else 0) or self.policy.solo(0)
+             expert, joint, publish, marks, publish_ns = solo + self.jit(1, self.jitter), solo + self.join_ms + self.jit(2, self.jitter), None, [], None
+         world.now = launch + round((joint - typical) * 1e6)  # the host's notification after the join
++        if publish_ns is not None and publish_ns > world.now:
++            # The synthetic model jitters U and J independently. Observation cannot follow notification.
++            world.now = publish_ns
+         both, appended, appended_marks = world.now, [], []
+         if append is not None and prefix_after is not None and prefix_after < len(self.blocks):
+             count = append(prefix_after, (world.now - release_ns) / 1e6)
+@@ -226,7 +233,7 @@
+                 publish_ns = world.now
+         self.periods.append((prefix, tuple(names), quota, execution))
+         world.state["phase"], world.state["read"] = "release", False
+-        return {"launch": launch, "done": world.now, "start": Event(launch), "expert_done": Event(launch + round((expert - typical) * 1e6)),
++        return {"bind_ns": launch, "launch": launch, "done": world.now, "start": Event(launch), "expert_done": Event(launch + round((expert - typical) * 1e6)),
+                 "end": Event(world.now), "marks": marks + appended_marks, "step_ends": [],
+                 "vlm_done": Event(marks[-1][2].t if not appended else world.now) if names else None,
+                 "returns": 0, "restricted": ("0" if execution == "serial" else "1") * len(names) + "0" * len(appended),
+@@ -234,7 +241,7 @@
+                 "reader_version": lc["published"], "build_version": lc["building"], "publish_ns": publish_ns,
+                 "xt_ok": True,
+                 "plan_entry": (execution, TPCS if execution == "serial" else quota, TPCS if execution == "serial" else TPCS - quota),
+-                "appended": appended, "appended_marks": appended_marks, "both_done_ms": None if not appended else both}
++                "appended": appended, "appended_marks": appended_marks, "both_done_ms": None if append is None else (both - release_ns) / 1e6}
+ 
+ 
+ def load_policy(path):
+--- /dev/null
++++ b/tests/test_offline_review.py
+@@ -0,0 +1,170 @@
++"""Regression on CPU only. Synthetic edge timings drive otherwise rare branches."""
++import csv
++import json
++from pathlib import Path
++import sys
++import tempfile
++import unittest
++from unittest.mock import patch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path[:0] = [str(ROOT/'results'/d) for d in ('20261216-step62-online','20261215-step4-prospective')]
++import on
++import on_fixture as fx
++import online_policy as op
++import design_v2 as design
++
++
++class Offline(unittest.TestCase):
++    def setUp(self):
++        tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(tmp.cleanup)
++        self.root = Path(tmp.name)
++        self.folder = self.root/'fixture'
++        self.name = 's62-layers-x0-r1'
++
++    def replay(self, mode, joint=None, name=None):
++        self.name = name or self.name
++        cfg = on.window(self.name)
++        cfg['append'] = mode
++        table = on.policy().table
++        if joint is not None:
++            # Speed up the penultimate co-run period only. Keep the real dispatch and bonus lists.
++            edge, = [e for e in table['edges'] if e['id']==table['plan']['9']]
++            edge.update(joint=joint,expert=joint-1,publish=joint-2)
++        (self.root/'online_table.json').write_text(json.dumps(table))
++        for obj in (patch.object(on,'TABLES',[self.root,*on.TABLES]),patch.object(on,'window',return_value=cfg)):
++            obj.start()
++            self.addCleanup(obj.stop)
++        fx.write(self.folder,self.name,refreshes=5)
++        self.check(True)
++        self.periods = design.read(self.folder/'periods_P180.csv')
++        self.completed = design.read(self.folder/'refreshes_P180.csv')
++        self.extra = [x for x in self.periods if x['appended']]
++
++    def check(self,valid):
++        _,failed,_ = on.check(self.folder,self.name)
++        self.assertEqual(not failed,valid,failed)
++
++    def test_none(self):
++        self.replay('none',132)
++        self.assertFalse(self.extra)
++
++    def test_single(self):
++        self.replay('R2',162)
++        self.assertEqual([r['appended'] for r in self.extra],['pg14']*5)
++
++    def test_multi_and_faults(self):
++        self.replay('R2',152)
++        self.assertEqual([r['appended'] for r in self.extra],['pg14+pg15']*5)
++        r = self.extra[0]
++        for key,bad in [('appended','pg15+pg16'),('appended','pg14+pg14'),('appended','pg14'),
++                        ('blocks',r['blocks']+'+pg14'),('restricted',r['restricted'][:-1]+'1'),
++                        ('n_blocks','8'),('layers','6'),('both_done_ms','199')]:
++            with self.subTest(field=key,value=bad):
++                old,r[key]=r[key],bad
++                fx.write_csv(self.folder/'periods_P180.csv',self.periods)
++                self.check(False)
++                r[key]=old
++
++    def test_disabled(self):
++        self.replay('none',132)
++        self.periods[0]['appended']='pg2'
++        fx.write_csv(self.folder/'periods_P180.csv',self.periods)
++        self.check(False)
++
++    def test_pause(self):
++        self.replay('none',name='s62-full-x10-r1')
++        self.assertEqual(self.periods[0]['pause'],'1')
++        self.periods[0]['appended']='pg0'
++        fx.write_csv(self.folder/'periods_P180.csv',self.periods)
++        self.check(False)
++
++    def test_bonus_only(self):
++        self.replay('R3',152)
++        self.assertFalse(self.extra)
++        self.assertEqual(int(self.completed[0]['k']),4)
++
++    def test_bonus_end(self):
++        self.replay('R3',132)
++        self.assertEqual(len(self.extra),5)
++        self.assertEqual(int(self.completed[0]['k']),3)
++        self.assertTrue(self.extra[0]['appended'].endswith('pg17'))
++        self.assertGreater(float(self.extra[0]['period_response_wall_ms']),float(self.extra[0]['both_done_ms']))
++        self.assertAlmostEqual(float(self.completed[0]['t_publish_ms']),float(self.completed[0]['ready_wall_ms']))
++        self.extra[0]['appended']='pg14+pg15+pg16'
++        fx.write_csv(self.folder/'periods_P180.csv',self.periods)
++        self.check(False)
++
++    def test_clock_and_generation_faults(self):
++        self.replay('R2',132)
++        self.assertTrue(self.extra[0]['appended'].endswith('pg17'))
++        for key,bad in [('t_swap_ms','0'),('t_bind_ms','0'),('t_action_ms','0'),('t_publish_ms','20')]:
++            row=self.completed[0]
++            old,row[key]=row[key],bad
++            fx.write_csv(self.folder/'refreshes_P180.csv',self.completed)
++            self.check(False)
++            row[key]=old
++        fx.write_csv(self.folder/'refreshes_P180.csv',self.completed)
++        # Two generations later, the same slot belongs to a different refresh.
++        first = self.periods[int(self.completed[2]['first_action_period'])]
++        self.assertEqual(first['reader_version'],self.completed[0]['build_version'])
++        first['reader_refresh']='0'
++        fx.write_csv(self.folder/'periods_P180.csv',self.periods)
++        self.check(False)
++
++    def test_backlog(self):
++        self.replay('none',name='s62-fixed-x20-r1')
++        self.assertEqual(float(self.periods[4]['inherited_ms']),0)
++        self.assertGreater(float(self.periods[4]['wake_late_ms']),20)
++        self.assertGreater(float(self.periods[5]['inherited_ms']),0)
++        self.assertEqual(op.backlog(None,self.periods[0],180),'')
++        self.assertEqual(op.backlog(self.periods[0],self.periods[2],180),'')
++
++    def test_both_orders_and_launch(self):
++        world = fx.of.World(fx.REPLAY)
++        for first in ['expert','vlm']:
++            policy = on.policy()
++            last = policy.edges[policy.plan[15]]
++            last.expert,last.publish = (150.,164.) if first=='expert' else (164.,150.)
++            last.joint = 165.
++            result = []
++            for loss in (0,5):
++                _,ticks,_,records,_,_ = world.run(policy,'fixed',loss)
++                r = records[0]
++                self.assertEqual(float(r['t_vlm_done_ms']) < 540+last.expert,first=='vlm')
++                self.assertTrue(r['t_publish_ms']<=r['ready_wall_ms']<=r['t_swap_ms']<=r['t_bind_ms']<=r['t_launch_ms'])
++                self.assertAlmostEqual(r['t_action_ms'],720+ticks[4]['expert_response_ms'])
++                self.assertTrue(records[-1]['reader_censored'])
++                result.append(r['t_action_ms'])
++            self.assertAlmostEqual(result[1]-result[0],5,places=5)
++
++    def test_rates(self):
++        good = [dict(k='4',t_publish_ms='600',t_action_ms='',t_consume_ms='')]*150
++        bad = [dict(status='abandoned')]*70+[dict(status='superseded')]*25+[dict(status='stuck')]*5
++        stats = on.figures_of([],good,bad)
++        self.assertEqual([stats[k] for k in ('started','within_plan_rate','within_plan_completed_rate','completion_rate',
++                                           'abandoned','superseded','truncated')],[250,60,100,60,70,25,5])
++        self.assertEqual(op.outcomes(good,bad)['within_plan_rate'],.6)
++
++    def test_registry(self):
++        hist = design.history(Path('/Users/moblumen/Desktop/CoOverlap2/results'))
++        for n,code in [(6,'E0'),(7,'E1')]:
++            rec=dict(group='pg1',q=2,mode='fixed',launch='pipeline',block_layers=f'2,{n},{16-n}')
++            self.assertEqual(hist[design.key(rec)][0],f'{code}_L{n}_q2')
++            self.assertNotIn(design.key(rec,conditions=('other','cuda_event',8)),hist)
++            with self.assertRaises(ValueError):
++                design.key(dict(rec,group='siglip,pg1'))
++            with self.assertRaises(ValueError):
++                design.key(dict(rec,group='siglip,pg0,pg2'))
++        self.assertEqual([design.corun(x) for x in (.5,1.,1.5)],[False,False,True])
++
++    def test_boundaries(self):
++        pool = [dict(split=str(i),q=1,dt=d) for i,d in enumerate([-97.67,1.,-1.,-1.4,-1.8])]
++        used={('2',1)}
++        self.assertEqual(design.choose(pool,used,-1,-2,0)['dt'],-1.4)
++        self.assertIsNone(design.choose(pool[:2],used,-1,-2,0))
++
++
++if __name__=='__main__':
++    unittest.main(verbosity=2)
+--- a/tests/test_online_replay.py
++++ b/tests/test_online_replay.py
+@@ -128,7 +128,7 @@
+ ok([r["status"] for r in incomplete] == ["superseded"] * 3 and [r["k"] for r in incomplete] == [4, 4, 4] and not refreshes
+    and len(fake.discards) == 3 + 1, f"three superseded refreshes of 4 periods each (plus the lead-in's), none completed: {incomplete}")
+ ok(figures["completion_rate"] == 0 and figures["incomplete"] == {"superseded": 3} and figures["refreshes_started"] == 3
+-   and figures["within_plan_rate"] is None, "the figures of a run without a completed refresh")
++   and figures["within_plan_rate"] == 0 and figures["within_plan_completed_rate"] is None, "the figures of a run without a completed refresh")
+ ok([r["release_period"] for r in incomplete] == [0, 4, 8], "released every four periods whatever was in progress")
+ fake, rows, lead_in, refreshes, incomplete, figures = run(POLICY, "fixed", 0, release_every=4, refresh_release="every:4")
+ ok(not incomplete and len(refreshes) == 3 and [r["release_period"] for r in refreshes] == [0, 4, 8]
+--- a/tests/test_replay_run.py
++++ b/tests/test_replay_run.py
+@@ -15,7 +15,7 @@
+ 
+ source = open(sys.argv[1]).read()
+ tree = ast.parse(source)
+-KEEP = {"distribution", "slack", "timed_replay", "summarize", "replay_budget", "report", "chain_order"}
++KEEP = {"observe_reader", "observe_swap", "distribution", "slack", "timed_replay", "summarize", "replay_budget", "report", "chain_order"}
+ CONSTANTS = ("PERIOD_MARKS", "REFRESH_MARKS", "MAIN_MARK", "CO_RUN", "LC_PERIOD_KEYS", "LC_REFRESH_MARKS",
+              "LC_REFRESH_KEYS")
+ parts = [ast.get_source_segment(source, n) for n in tree.body
+@@ -113,6 +113,7 @@
+         lc = self.lifecycle
+         previous = lc["published"]
+         lc["published"], lc["building"] = version, None
++        lc["swap_ns"] = now[0]
+         lc["free"].append(previous)
+ 
+     def discard_build(self):
+@@ -143,7 +144,7 @@
+                "step_ends": [], "vlm_done": vlm_done, "returns": returns, "restricted": restricted,
+                "layers": sum(self.layers[n] for n in names)}
+         if self.lifecycle is not None:
+-            out.update(reader_version=self.lifecycle["published"], build_version=self.lifecycle["building"],
++            out.update(bind_ns=launch, reader_version=self.lifecycle["published"], build_version=self.lifecycle["building"],
+                        publish_ns=marks[-1][2].t + 3_000 if marks else None, xt_ok=True)
+         return out
+ 
+@@ -270,6 +271,26 @@
+     # ---- the life cycle (--lifecycle): versions that publish and swap, the §7.2 ready decomposition, the gate,
+     # the alternating inputs and the restart; everything above keeps running without the flag, byte for byte
+     life = {"inputs": False}
++    class LateReader(FakeReplay):
++        def period(self, names, force_fixed=False):
++            if getattr(self, "late", False):
++                now[0] += 5_000_000
++                self.late = False
++            return super().period(names,force_fixed)
++
++        def publish(self, version):
++            super().publish(version)
++            self.late = True
++
++    for expert in (5, 140):
++        obj = LateReader(lifecycle={"inputs": True},mode="fixed",expert_ms=expert)
++        ticks, _, records = ns["timed_replay"](obj,args(lifecycle=True,lead_in=0),180,8,[1])
++        r, first = records[0],ticks[8]
++        check(r["t_publish_ms"] <= r["ready_wall_ms"] <= r["t_swap_ms"] <= r["t_bind_ms"] <= r["t_launch_ms"]
++              and abs(first["wake_late_ms"]-5.08)<1e-4 and abs(r["t_action_ms"]-1440-5.08-expert)<1e-4
++              and first["reader_refresh"]==0 and records[-1]["reader_censored"],
++              f"schema 2 late first reader at Expert {expert} ms: 5 ms charged once, final row censored")
++
+     versioned = ns["replay_budget"](FakeReplay(lifecycle=life), args(lifecycle=True), 180, 8, [1])
+     check(versioned["periods"] == 24 and versioned["refreshes"] == 3 and versioned["period_violations"] == 0
+           and versioned["k_histogram"] == {8: 3},

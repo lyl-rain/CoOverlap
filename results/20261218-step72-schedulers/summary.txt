@@ -1,0 +1,35 @@
+Step 7.2 — the schedulers over the frozen model
+==============================================================================================================
+grid: 701 budgets, 150–220 ms; the whole candidate set has a complete plan at 485 of them (171.6–220.0); the timing table timing.csv, sha256 d51b4a4c320f362c…; margin 3 ms, D = P
+
+scheduler       budgets  = dp's  = optimum  +periods  +publication  −slack  extrapol.  plan µs a budget (median, min…max)  examined  relaxed  dp calls
+serial              377       0         0       377           377     208        201      47.4 (35.5…60.5)        89       53        1
+manual-fixed        419      10        10       281           409       0          0       0.7 (0.7…2.0)         4        4        0
+fixed-q2            485      75        75       267           410      38        345      75.5 (49.8…211.3)       185       97        1
+best-fixed          485     173       173         0           293      32        411     416.8 (54.6…1222.2)       800      426        7
+greedy              485     485       485         0             0       0        475       8.7 (6.2…10.4)        58        3        0
+dp                  485     485       485         0             0       0        475     135.9 (61.8…186.6)       408      172        1
+adaptive            485     485       485         0             0       0        475     135.8 (61.2…186.8)       408      172        1
+  budgets: with a plan; = dp's: the plan is dp's; = optimum: it is the whole set's exhaustive optimum; +periods / +publication / −slack: budgets where it
+  uses more periods, publishes later or keeps less slack than that optimum; extrapol.: budgets whose plan has an edge without a measurement of
+  the same configuration; plan µs: the algorithm's own time a budget, the shared candidate generation apart
+
+dp against best-fixed at the 485 budgets where both have a plan (the comparison script's statuses, which name dp's gain): dp uses fewer periods at 0, publishes earlier at 293, only keeps more slack at 3; equal at 189
+greedy's plan is dp's at 485 of the 485 budgets where dp has a plan
+adaptive's plan is dp's at 485 of the 485 budgets where dp has a plan
+serial: a plan at 182.4–220.0 ms (377 budgets)
+manual-fixed: a plan at 178.2–220.0 ms (419 budgets); it is dp's plan at 10 of them
+
+identical plans (the static schedulers): 2736 (scheduler, budget) cells -> 1798 (budget, plan) windows = 65.7% of the cells; 37 distinct plans
+  distinct static plans a budget: 1: 75 budgets, 2: 33 budgets, 3: 34 budgets, 4: 160 budgets, 5: 183 budgets
+  serial: 377 plans, 0 of them another static scheduler's plan at the same budget
+  manual-fixed: 419 plans, 140 of them another static scheduler's plan at the same budget
+  fixed-q2: 485 plans, 206 of them another static scheduler's plan at the same budget
+  best-fixed: 485 plans, 238 of them another static scheduler's plan at the same budget
+  greedy: 485 plans, 485 of them another static scheduler's plan at the same budget
+  dp: 485 plans, 485 of them another static scheduler's plan at the same budget
+the adaptive scheduler's initial plan equals a static plan at 485 budgets — its windows are its own there: the decision between the periods differs
+adaptive: the online table compiled in 11839 µs (median over budgets); one decision 0.8 µs (median), 33.5 µs (largest); the nominal path reproduces dp's plan at 485 of 485 budgets
+the exhaustive optimum (every shortest plan enumerated): 52 µs (median), 1152 shortest plans at the most
+planning times were measured on this Mac (arm64, Python 3.13.13); the board's are its own
+checked by the executor's own code: all 37 plan files read by replay_run.py's read_plan and every plan's option list parsed by its parse_args; the adaptive option list parsed at 20 budgets

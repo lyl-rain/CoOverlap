@@ -1,0 +1,13 @@
+pair,policy,path,count
+R2,Full,SigLIP+2@2 | 2@1 | 2@1 | 6@2 | 6@2,12
+R2,Full,SigLIP+2@2 | 6@2 | 2@1 | 2@1 | 6@2,9
+R2,Full,pause | SigLIP+2@2 | 6@2 | 6@2 | 4@2,10
+R3,Full,SigLIP+2@2 | 2@1 | 2@1 | 6@2 | 6@2,10
+R3,Full,SigLIP+2@2 | 6@2 | 2@1 | 2@1 | 6@2,15
+R3,Full,pause | SigLIP+2@2 | 6@2 | 6@2 | 4@2,10
+R4,Full,SigLIP+2@2 | 2@1 | 2@1 | 6@2 | 6@2,12
+R4,Full,SigLIP+2@2 | 6@2 | 2@1 | 2@1 | 6@2,10
+R4,Full,pause | SigLIP+2@2 | 6@2 | 6@2 | 4@2,7
+R5,Full,SigLIP+2@2 | 2@1 | 2@1 | 6@2 | 6@2,19
+R5,Full,SigLIP+2@2 | 6@2 | 2@1 | 2@1 | 6@2,13
+R5,Full,pause | SigLIP+2@2 | 6@2 | 6@2 | 4@2,4

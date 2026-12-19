@@ -1,0 +1,79 @@
+{
+  "model": "abs",
+  "calibration": "Full-72",
+  "serial": "Step 5.1 S1",
+  "margin_ms": 3.0,
+  "epsilon_ms": 2.0,
+  "candidate_budget_ms": 190.0,
+  "expert_deadline_ms": null,
+  "expert_margin_ms": 0.0,
+  "selection_threshold_ms": null,
+  "overheads": {
+    "release_first_ms": 0.283283,
+    "release_later_ms": 0.0935835,
+    "wall_tail_ms": 0.6875482705078042,
+    "publish_serial_ms": 0.5096235815428827,
+    "publish_corun_ms": 0.4959781513671828,
+    "gaps_ms": {
+      "Serial": 0.0010000000000047748,
+      "Fixed": 0.001999999999995339,
+      "Fixed-stepwise": 0.04449999999999932,
+      "Return-stepwise": 0.04600000000002069
+    }
+  },
+  "overhead_sample_sizes": {
+    "release_first": 1500,
+    "release_later": 6500,
+    "wall_tail": 8000,
+    "publish_serial": 500,
+    "publish_corun": 1000,
+    "gaps": {
+      "Fixed": 180,
+      "Serial": 30,
+      "Fixed-stepwise": 180,
+      "Return-stepwise": 180
+    }
+  },
+  "candidate_inventory": [
+    {
+      "mode": "Fixed",
+      "extrapolation": false,
+      "n": 85
+    },
+    {
+      "mode": "Fixed",
+      "extrapolation": true,
+      "n": 9099
+    },
+    {
+      "mode": "Fixed-stepwise",
+      "extrapolation": false,
+      "n": 12
+    },
+    {
+      "mode": "Fixed-stepwise",
+      "extrapolation": true,
+      "n": 7968
+    },
+    {
+      "mode": "Return-stepwise",
+      "extrapolation": false,
+      "n": 12
+    },
+    {
+      "mode": "Return-stepwise",
+      "extrapolation": true,
+      "n": 7968
+    },
+    {
+      "mode": "Serial",
+      "extrapolation": false,
+      "n": 21
+    },
+    {
+      "mode": "Serial",
+      "extrapolation": true,
+      "n": 1291
+    }
+  ]
+}

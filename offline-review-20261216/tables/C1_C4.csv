@@ -1,0 +1,10 @@
+name,block_layers,group,q,modes,launch,launcher_q,warmup,iters
+C1-sig3-q1,"3,15","siglip,pg0",1,fixed,pipeline,1,5,30
+C1-sig3-q2,"3,15","siglip,pg0",2,fixed,pipeline,2,5,30
+C1-sig3-q3,"3,15","siglip,pg0",3,fixed,pipeline,3,5,30
+C1-sig3-q4,"3,15","siglip,pg0",4,fixed,pipeline,4,5,30
+C1-sig3-q8,"3,15","siglip,pg0",8,serial,pipeline,1,5,30
+C1-sig4-q3,"4,14","siglip,pg0",3,fixed,pipeline,3,5,30
+C1-sig4-q4,"4,14","siglip,pg0",4,fixed,pipeline,4,5,30
+C4-probe-1,"2,15,1","pg1,pg2",4,"fixed,return",stepwise,4,5,30
+C4-probe-4,"2,10,1,5","pg1,pg2",3,"fixed,return",stepwise,3,5,30

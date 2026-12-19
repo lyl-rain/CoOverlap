@@ -1,0 +1,6 @@
+block,execution,vlm_tpcs,expert_tpcs
+siglip,co-run,2,6
+pg0,co-run,2,6
+pg1,co-run,2,6
+pg2,co-run,2,6
+pg3,co-run,2,6

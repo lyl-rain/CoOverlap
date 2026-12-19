@@ -1,0 +1,151 @@
+Step 7.3 — the two smoke windows as frozen before the run (made by make_tables.py from the frozen timing table sha256 d51b4a4c320f362c5272f47c8ca877f6243fd1df32ccee5a80114e1837b83abb through pi05.schedulers.online_table; never edited on the board)
+
+$ acc.py table
+table_P188_publish_q3.json sha256 945c0722f26c678dac3a282deea8f143d1c2a11807b3e4c84b61d31bbcbc4c93; P = 188, D = 188, δ = 3 ms; 380 条边；原计划 0-2/SigLIP+1/3/Fixed | 2-8/6/3/Fixed | 8-14/6/3/Fixed | 14-19/5/3/Fixed；规则 best_publish_suffix；menu_quotas [3]；表 ['menu']；策略 ('fixed', 'layers', 'full')
+table_P188_publish_adaptive.json sha256 38b6d0f323639cd3a30892b92bef976c998c796dfaa7a032691a447cc317ba2f; P = 188, D = 188, δ = 3 ms; 1520 条边；原计划 0-3/SigLIP+2/2/Fixed | 3-9/6/2/Fixed | 9-15/6/2/Fixed | 15-19/4/3/Fixed；规则 best_publish_suffix；menu_quotas [1, 2, 3, 4, 5, 6, 7]；表 ['menu']；策略 ('fixed', 'layers', 'full')
+
+$ acc.py windows
+s73-Smoke1   最优单一配额   table_P188_publish_q3.json         P = 188 ms, 8 refreshes, lead-in 8, gate 160-190 ms
+s73-Smoke2   全配额调度    table_P188_publish_adaptive.json   P = 188 ms, 8 refreshes, lead-in 8, gate 150-160 ms
+
+$ acc.py describe --window s73-Smoke1
+s73-Smoke1（最优单一配额）: policy full on table_P188_publish_q3.json（可发射的配额 [3]），捕获 1–7；P = D = 188 ms；原计划 0-2/SigLIP+1/3/Fixed | 2-8/6/3/Fixed | 8-14/6/3/Fixed | 14-19/5/3/Fixed，4 拍，冻结模型上 KV 发布 661.2 ms；8 refreshes, lead-in 8；Expert 门槛 160-190 ms
+
+$ acc.py describe --window s73-Smoke2
+s73-Smoke2（全配额调度）: policy full on table_P188_publish_adaptive.json（可发射的配额 [1, 2, 3, 4, 5, 6, 7]），捕获 1–7；P = D = 188 ms；原计划 0-3/SigLIP+2/2/Fixed | 3-9/6/2/Fixed | 9-15/6/2/Fixed | 15-19/4/3/Fixed，4 拍，冻结模型上 KV 发布 641.9 ms；8 refreshes, lead-in 8；Expert 门槛 150-160 ms
+
+$ acc.py expect --window s73-Smoke1
+{
+ "window": "s73-Smoke1",
+ "scheme": "最优单一配额",
+ "table": "table_P188_publish_q3.json",
+ "sha256": "945c0722f26c678dac3a282deea8f143d1c2a11807b3e4c84b61d31bbcbc4c93",
+ "plan": "0-2/SigLIP+1/3/Fixed | 2-8/6/3/Fixed | 8-14/6/3/Fixed | 14-19/5/3/Fixed",
+ "launchable_quotas": [
+  3
+ ],
+ "captured_quotas": [
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7
+ ],
+ "coverage": {
+  "quotas": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "sub_blocks": 19,
+  "versions": 2,
+  "witness_periods": 16,
+  "masked_vlm_graphs": 266,
+  "masked_job_graphs": 14,
+  "unmasked_graphs": 40
+ },
+ "nominal": {
+  "edges": [
+   "0-2/SigLIP+1/3/Fixed",
+   "2-8/6/3/Fixed",
+   "8-14/6/3/Fixed",
+   "14-19/5/3/Fixed"
+  ],
+  "k": 4,
+  "publish_ms": 661.2342544781205,
+  "min_slack_ms": 2.476760050923133
+ },
+ "gate_ms": [
+  160,
+  190
+ ],
+ "lead_in": 8,
+ "refreshes": 8,
+ "budget_ms": 188.0,
+ "with_two_quotas": {
+  "capture_seconds": 21.2,
+  "peak_rss_gib": 18.52,
+  "torch_max_allocated_gib": 7.24,
+  "torch_max_reserved_gib": 15.89,
+  "decision_ms_median": 0.0204,
+  "decision_ms_p99": 0.0426,
+  "decision_ms_max": 0.123
+ }
+}
+
+$ acc.py expect --window s73-Smoke2
+{
+ "window": "s73-Smoke2",
+ "scheme": "全配额调度",
+ "table": "table_P188_publish_adaptive.json",
+ "sha256": "38b6d0f323639cd3a30892b92bef976c998c796dfaa7a032691a447cc317ba2f",
+ "plan": "0-3/SigLIP+2/2/Fixed | 3-9/6/2/Fixed | 9-15/6/2/Fixed | 15-19/4/3/Fixed",
+ "launchable_quotas": [
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7
+ ],
+ "captured_quotas": [
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7
+ ],
+ "coverage": {
+  "quotas": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "sub_blocks": 19,
+  "versions": 2,
+  "witness_periods": 16,
+  "masked_vlm_graphs": 266,
+  "masked_job_graphs": 14,
+  "unmasked_graphs": 40
+ },
+ "nominal": {
+  "edges": [
+   "0-3/SigLIP+2/2/Fixed",
+   "3-9/6/2/Fixed",
+   "9-15/6/2/Fixed",
+   "15-19/4/3/Fixed"
+  ],
+  "k": 4,
+  "publish_ms": 641.9053159127699,
+  "min_slack_ms": 8.866968549317562
+ },
+ "gate_ms": [
+  150,
+  160
+ ],
+ "lead_in": 8,
+ "refreshes": 8,
+ "budget_ms": 188.0,
+ "with_two_quotas": {
+  "capture_seconds": 21.2,
+  "peak_rss_gib": 18.52,
+  "torch_max_allocated_gib": 7.24,
+  "torch_max_reserved_gib": 15.89,
+  "decision_ms_median": 0.0204,
+  "decision_ms_p99": 0.0426,
+  "decision_ms_max": 0.123
+ }
+}

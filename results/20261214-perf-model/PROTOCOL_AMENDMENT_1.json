@@ -1,0 +1,15 @@
+{
+  "amendment": 1,
+  "protocol_version_after": "2026-12-14-v1 + amendment 1",
+  "amends_protocol_sha256": "10cecbb88d02b983a79781dc08060e46d31149c87d723577d7a41605cb70e990",
+  "made_at": "2026-12-14 16:30 CST",
+  "made_before_any_fit_on_real_data": true,
+  "state_at_amendment": "PROTOCOL_FROZEN.json hashed 2026-12-14 16:15:17. Between the freeze and this amendment only tests/test_perf_models.py ran (synthetic data, 290 checks). No model has been fitted on any row of the dataset; no validation row has been read by any fitting or evaluation code.",
+  "motivation": "Logical, not data-driven. Two places of the frozen text were under-specified or wrong as written and are corrected here so that they are fixed before the first fit:",
+  "changes": {
+    "models.M2_ridge.solo_stage": "The frozen text lists the M2 solo ridge's features as [is_siglip, L, 1/q, 1/q^2] over the train_core solo rows. The Expert rows have L = 0 there and would carry the same features as a zero-layer PG block, which no measured quantity supports. Corrected feature list: [is_expert, is_siglip, L, 1/q, 1/q^2] (is_expert = 1 on the Expert rows; L = 0 on the Expert and SigLIP rows) over the same 42 train_core solo rows. The Expert's serial time is 10 x the prediction at (is_expert = 1, q = 8); the sub-block's is the prediction at (is_siglip, L, q = 8).",
+    "models.M2_ridge.solo_stage_lambda": "The frozen text gives no lambda for this ridge. It is taken from the same grid {1e-4, 1e-3, 1e-2, 1e-1, 1, 10, 100} by leave-one-train-quota-out over {1,2,4,6,7,8} on the train_core solo rows (MAPE).",
+    "models.M1b_dram_features.coefficient_c": "The frozen text says 'one global coefficient' without the estimator. c is the train_core median of (T_E^co - W_E) / (L * MB_hat_V) over the fixed train cells (the same estimator as d[kind] in M1a-abs)."
+  },
+  "unchanged": "Split, ID manifests, dataset hashes, anti-leakage contract, stage A, M0a, M0b, the M1a family and its selection rule, M1b's bandwidth law and traffic features, M2's co-run regressions and lambda rule, the evaluation definitions, V6."
+}

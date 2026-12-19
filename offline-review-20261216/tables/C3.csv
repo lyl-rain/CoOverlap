@@ -1,0 +1,6 @@
+id,budget,loss,policy,append,lead_in,refreshes,alternating_inputs,release,pred_k,trajectory,table,sha256
+C3-P180-x5,180,5,full,none,8,12,True,after,4,0-2/SigLIP+1/2/Fixed +0 | 2-8/6/2/Fixed +0 | 8-14/6/2/Fixed +0 | 14-19/5/2/Fixed +0,C3_table_180.json,2b0c8f38e81141f21379eff8ca443c824e4f674824ff62042f1b90f772219994
+C3-P180-x10,180,10,full,none,8,12,True,after,5,DEFER_ONE_TICK +0 | 0-3/SigLIP+2/2/Fixed +0 | 3-9/6/2/Fixed +0 | 9-15/6/2/Fixed +0 | 15-19/4/2/Fixed +0,C3_table_180.json,2b0c8f38e81141f21379eff8ca443c824e4f674824ff62042f1b90f772219994
+C3-P190-x0,190,0,full,R2,8,12,True,after,4,0-3/SigLIP+2/2/Fixed +1 | 4-9/5/2/Fixed +1 | 10-15/5/2/Fixed +1 | 16-19/3/2/Fixed +0,C3_table_190.json,09dd54b5b05729580bb38415278d931f18ded24be0c039b93f186f3653a6a6ef
+C3-P200-x0,200,0,full,R3,8,12,True,after,3,0-3/SigLIP+2/2/Fixed +2 | 5-12/7/2/Fixed +0 | 12-19/7/2/Fixed +0,C3_table_200.json,394dfb8e035b140008a96bdca2f8ac0eb7963ac7eaaf265271bcc48ea03aed6c
+C3-P240-x0,240,0,full,R2,8,12,True,after,2,0-3/SigLIP+2/2/Fixed +6 | 9-15/6/2/Fixed +4,C3_table_240.json,f800fa84ce61f1106ea0ac9da92d4bed94e66df735d8d91da9084e1a5883b1af

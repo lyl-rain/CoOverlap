@@ -1,0 +1,151 @@
+{
+ "protocol_version": "2026-12-15-step4-v1",
+ "written": "2026-12-15 12:43:15",
+ "predictions_and_decisions_frozen_before_any_board_window": true,
+ "amendments": [
+  {
+   "when": "2026-12-15 11:59:31",
+   "what": "first freeze"
+  },
+  {
+   "when": "2026-12-15 12:23:06",
+   "what": "windows.txt: the calibration pair windows named their single-block groups with a comma, which pair_run.py reads as one chain; ';' between the groups since. cells.csv and both prediction files byte for byte the same; no board window had run."
+  },
+  {
+   "when": "2026-12-15 12:42",
+   "what": "windows.txt: the five serial windows were launched with --vlm-tpcs 8, which pair_run.py refuses (a quota must leave a TPC to each side) and which its serial execution does not read (quota None there: the Expert, then the VLM group's full graphs); the launch flag is 1 since. The corrected file was in place on the board at 12:42:05 board time, after the four first smokes and before the fifth and before any window of windows.txt; the five smokes do not read windows.txt. cells.csv, predictions_frozen.csv and decisions_frozen.csv byte for byte the same; the serial cells keep q = 8 as their label."
+  }
+ ],
+ "request": "The user's Step 4 of 2026-12-15: 4.1 three calibration schemes fixed in advance (Full-72, Light-23, Light-28; Light-28 is a post hoc candidate and must be validated by a new independent experiment); 4.2 a real low-cost calibration on the board, launched as 23 or 28 cells directly, never a 72-cell run with a subset taken out, 3 independent repeats each, with initialisation / capture / solo / pair / fit / wall-clock times, the fitted parameters and their variation, identifiability and physical plausibility; 4.3 truly unseen test configurations, deduplicated against all earlier data first, predictions frozen before measuring, plus unseen two-segment splits covering the five boundary regimes; 4.4 an independent scheduling-decision test with the serial candidates included.",
+ "schemes": {
+  "Full-72": {
+   "solo_quotas": [
+    1,
+    2,
+    4,
+    6,
+    7,
+    8
+   ],
+   "pair_quotas": [
+    1,
+    2,
+    4,
+    6,
+    7
+   ],
+   "pg_blocks": [
+    "pg0",
+    "pg1",
+    "pg2",
+    "pg3",
+    "pg4"
+   ],
+   "units": 72,
+   "note": "SigLIP and the Expert are always calibrated"
+  },
+  "Light-23": {
+   "solo_quotas": [
+    1,
+    2,
+    4,
+    6,
+    7
+   ],
+   "pair_quotas": [
+    1,
+    4,
+    6,
+    7
+   ],
+   "pg_blocks": [
+    "pg0"
+   ],
+   "units": 23,
+   "note": "SigLIP and the Expert are always calibrated"
+  },
+  "Light-28": {
+   "solo_quotas": [
+    1,
+    2,
+    4,
+    6,
+    7,
+    8
+   ],
+   "pair_quotas": [
+    1,
+    2,
+    4,
+    6,
+    7
+   ],
+   "pg_blocks": [
+    "pg0"
+   ],
+   "units": 28,
+   "note": "SigLIP and the Expert are always calibrated"
+  }
+ },
+ "models": "each scheme's M1a-tab / -lin / -abs fitted from the 2026-12-13 training rows (Step 3's calib.fit_config); Full-72 = Step 1's frozen model; no model designated; the user leans to abs (their words of 2026-12-15)",
+ "board": {
+  "hardware": "AGX Orin 64GB",
+  "workload": "pi0.5, 561 contract layout, Expert = 10 denoise steps a cycle",
+  "partition": "libsmctrl SM mask",
+  "clocks": "tools/run_locked.sh as every locked batch (the 2026-12-13 pairing grid's clocks)",
+  "solo": "5 warm-ups + 20 timed, blocks_run quota mode",
+  "pair": "5 warm-ups + 30 timed, pair_run fixed mode, launch pipeline (two-segment cells: fixed and return, launch stepwise)",
+  "repeats": {
+   "Light-23": 3,
+   "Light-28": 3,
+   "Full-72": "one timing reference, same batch"
+  },
+  "interference": "none",
+  "gates": "a window starts only after 60 s of quiet board (no other account's process at >= 15 % CPU or >= 1 GB, the GPU under 2 %); three foreign samples void a window"
+ },
+ "deduplication": {
+  "inventory": "every pairing batch of 2026-12-10..15 (results/2026*/**/*.csv with a VLM quota), the unified dataset and Step 1's records",
+  "already measured": [
+   "V6_L6_q3, V6_L7_q3, V6_L8_q2, V6_L8_q3, V6_L9_q3 (PG 6/7/8/9 layers from layer 2)",
+   "PG_6L from layer 0 at q2",
+   "two-segment 1+4, 2+3, 3+1, 3+2, 4+1 at 1/7 and 6+1 at 2/6",
+   "the whole-VLM chain at 1..7/8, fixed and return"
+  ],
+  "the user's T6": "PG 9L at 3/5 is V6_L9_q3 — replaced by PG 9L at 1/7; the V6 cell is re-measured as a labelled repeat (retro column of cells.csv)",
+  "never measured": "every other cell of cells.csv: PG 5/6/7/9L at 4/4, 9L at 1/7 and 2/6, 8L at 1/7 and 4/4, SigLIP+3L and SigLIP+4L at 1..4 TPCs, the serial executions, the two-segment cells"
+ },
+ "cells": {
+  "count_windows": 48,
+  "count_cells": 40,
+  "two_segment_rule": "splits of 7 or 8 layers from layer 2 at 1..4 TPCs, never measured; six picked by the regime the Full-72 M1a-abs model predicts for the boundary (front end − Expert end): the most positive, the least positive, about +10 ms, about −10 ms, the least negative, the most negative — the regime is a prediction, the measurement may land elsewhere",
+  "start_layer": 2
+ },
+ "decisions": {
+  "candidates": "serial and VLM quotas 1, 2, 3, 4 (the serial candidate is measured for every workload)",
+  "rule": "plan_selector's rule through fit_and_validate.select_entry, margin 1.0 ms; F = [2], SEL-1 = [serial, 2], SEL-2 = [serial, 1..4]",
+  "deadline_call": "per candidate: predicted joint at or under a budget against the measured median's, for budgets of 180 and 200 ms (the workloads run 150–300 ms, so both sides occur)"
+ },
+ "acceptance_targets": {
+  "status": "the user's suggested screen, not a task-book threshold",
+  "calibration_units_reduction": ">= 50 %",
+  "real_end_to_end_calibration_time_reduction": ">= 30 %",
+  "single_block_joint_mape_pct": "<= 2",
+  "unseen_combination_joint_mape_pct": "<= 3",
+  "mean_regret_ms": "<= 1",
+  "max_regret_ms": "<= 5",
+  "best_quota_hit_rate": ">= 90 %",
+  "return_trigger_accuracy": ">= 90 %",
+  "max_underestimation": "reported on its own, never folded into a MAPE"
+ },
+ "files": {
+  "predictions_frozen.csv": "d9d17e42c1ca44dbd57547020bd204d0bd87d28fbcca46a5ccd5af4c19be3967",
+  "decisions_frozen.csv": "0e5ae7c6685ee15686144ce6c8f455f1f00d5255ae1f0f5778a3ec2b351ecee5",
+  "cells.csv": "1c2590065b31f9300ff9fa3a75a0227daf4719d2bb6391dc00a633fb5af2a760",
+  "windows.txt": "aac123d31fbdb2e03657486fd8d214fcb8d94241c5f3c6aeccfcc2ec6bd4263c"
+ },
+ "code": {
+  "design.py": "70aaef140fa4cab92852576cfed135b97a07791627ef81de70272c4f40fa9dcd",
+  "calib.py (Step 3)": "56425093eb7326168110a59f54b890fef04cff7d2a59e32d714d939e743f174e",
+  "perf_models.py": "1d45c069d5000838af6bbbf3d41278a81f11f5591572c605ddd00e4cd2e46e8e"
+ }
+}

@@ -1,0 +1,10 @@
+scheme,model,original_35,dedup_33,dedup_contiguous_26,dedup_fixed_single_pg_10,dedup_33_worst_ms,dedup_33_worst_cell,dedup_contiguous_26_worst_ms,dedup_contiguous_26_worst_cell
+Full-72,M1a-abs,1.2045,1.2405,1.2327,1.6074,4.4028,T7_q2,3.7907,S4-return
+Full-72,M1a-lin,0.9956,1.0173,0.9045,1.0191,3.8252,T7_q2,3.666,S4-return
+Full-72,M1a-tab,0.9746,1.0259,0.9836,1.3142,7.5185,T5_q4,7.5185,T5_q4
+Light-23,M1a-abs,0.9713,0.9361,0.9179,0.6217,5.3709,D-9L_serial,5.3709,D-9L_serial
+Light-23,M1a-lin,1.1063,1.1478,1.0236,0.9588,5.3709,D-9L_serial,5.3709,D-9L_serial
+Light-23,M1a-tab,1.5373,1.5565,1.5465,1.1317,27.0075,S4-return,27.0075,S4-return
+Light-28,M1a-abs,1.3096,1.3613,1.3738,1.8113,4.1409,T7_q2,3.0884,S4-return
+Light-28,M1a-lin,1.0735,1.1058,1.0174,1.126,3.5655,T7_q2,2.9881,S4-return
+Light-28,M1a-tab,0.8755,0.9115,0.8807,1.145,6.1934,T5_q4,6.1934,T5_q4

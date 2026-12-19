@@ -1,0 +1,165 @@
+{
+ "protocol_version": "2026-12-15-step51-v1",
+ "written": "2026-12-15 19:04:32",
+ "request": "The user's Step 5.1 of 2026-12-15: keep two ways of computing the serial time for comparison — S0 from the fitted curves (T_E(8) + T_V(8, L) read off the curves), S1 from the 8-TPC cells the calibration already measured (a PG group of unmeasured layer count rebuilt from the representative block's measured time per layer); an interface to choose, the original model kept; every independent calibration uses only the whole-GPU cells of that run; recompute the serial prediction of the existing configurations; compare the choices and Regret of SEL-1 and SEL-2; analyse the decisions that are still wrong. Deliverable: the serial-baseline correction table. The user's preliminary check: serial MAPE 3.46 -> 0.59 ms.",
+ "S0": "10 x the Expert's solo curve at 8 TPCs + sum(layers x the block's solo curve at 8 TPCs); the curves are the fitted stage-A A2 forms",
+ "S1": "10 x the measured Expert step at 8 TPCs + the measured SigLIP + layers x the representative PG block's measured ms a layer at 8 TPCs; the representative is the first PG block of the configuration's own list in Step 3's order (pg0 for the three schemes)",
+ "cells_of_a_calibration": "a Step 4 repeat: the 8-TPC rows of its own solo window (quota.csv; the solo tool always adds them); the nine frozen models and Step 3's configurations: the 2026-12-13 train_core solo rows at 8 TPCs of the Expert, SigLIP and the configuration's PG blocks — for Light-23's 23 units these are the three rows its board window adds (said beside the number)",
+ "unchanged": "the co-run predictions (the fitted models of Step 3's calib.fit_config; Full-72 = Step 1's frozen model), the rule (fit_and_validate.select_entry: serial is the incumbent, a co-run replaces it when its gain exceeds the margin) and the margin 1.0 ms",
+ "candidates": {
+  "Step 4": {
+   "F": [
+    2
+   ],
+   "SEL-1": [
+    "serial",
+    2
+   ],
+   "SEL-2": [
+    "serial",
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  "2026-12-13": {
+   "F": [
+    2
+   ],
+   "SEL-1": [
+    "serial",
+    2
+   ],
+   "SEL-2": [
+    "serial",
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  }
+ },
+ "evaluation_sets": {
+  "E1": "Step 4's five workloads, the serial and the co-run cells at 1..4 TPCs measured on 2026-12-15: the nine frozen models (fitted on the 2026-12-13 rows) and the ten calibrations as run (Light-23 x3, Light-28 x3, Full-72 x1), each refitted from its own cells",
+  "E3": "the eight k = 8 blocks of 2026-12-13 whose serial and seven co-run cells are all measured: the nine frozen models",
+  "E4": "the same eight blocks: every configuration of Step 3 with a fitted model, S0 and S1 from its own cells"
+ },
+ "metrics": "serial error = predicted - measured joint (ms): MAE, the largest under- and overestimation, bias; Regret = the chosen execution's measured joint less the best measured joint among the scheme's candidates (ms); 'disagree' = the choice differs from the rule applied to the measured joints; deadline calls at 180 and 200 ms (Step 4's budgets)",
+ "self_checks_before_any_table": [
+  "S0 and the co-run predictions reproduce Step 4's 45 frozen decision rows (decisions_frozen.csv) to 1e-4 ms and choice for choice",
+  "S0 reproduces the 105 own-model rows of Step 4 without the +8 variants (out/decisions_own_models.csv): the serial error and the choices",
+  "S0 reproduces Step 3's 8780 held-out decision rows (out/heldout/decisions.csv): agreement counts and Regret sums and maxima to 2e-3"
+ ],
+ "retrospective": "S1 was conceived after Step 4's five serial cells and the 8-TPC cells beside them had been read (compare_report.txt section D) and after Step 3's post hoc; nothing here is a blind test of S1 — a blind test needs serial cells measured after this protocol",
+ "files": {
+  "20261215-calibration-cost/calib.py": "56425093eb7326168110a59f54b890fef04cff7d2a59e32d714d939e743f174e",
+  "20261214-perf-model/perf_models.py": "1d45c069d5000838af6bbbf3d41278a81f11f5591572c605ddd00e4cd2e46e8e",
+  "20261214-perf-model/fit_and_validate.py": "939bfe211648b94be10230954a817978f0813d91a1e6709b9c2efd677141a149",
+  "20261214-perf-model/out/model_params.json": "d47ca6348e3d3d3a5a8d990bfe365352a4a4c90b7706cdf2f906b3ea3385c6c2",
+  "20261214-perf-model/PROTOCOL_FROZEN.json": "10cecbb88d02b983a79781dc08060e46d31149c87d723577d7a41605cb70e990",
+  "20261215-step51-serial-baseline/serial_baseline.py": "dc5a7822d661b987c339d2c9903000af5e8aed8f668ecb3af45b6de1be400826",
+  "20261215-step51-serial-baseline/run_s51.py": "8d0ee1063bc31cbc04cdff0dd512e17e75784e49942200f7608f73e78bb78c2a",
+  "20261215-step4-prospective/PROTOCOL_FROZEN.json": "699746bb9e95273b5dc6cf87f3847a769f843644c2ac969f4bca2d55e908d796",
+  "20261215-step4-prospective/decisions_frozen.csv": "0e5ae7c6685ee15686144ce6c8f455f1f00d5255ae1f0f5778a3ec2b351ecee5",
+  "20261215-step4-prospective/out/decisions_frozen_measured.csv": "593f77a944c9b83d1ff533e1ea9cc5fd2243b726310f0b5fb652af233f171bda",
+  "20261215-step4-prospective/out/decisions_own_models.csv": "5f73596855f32332f3e8e708e48706625b5f0fd3037bba2c7c615389d361c2ca",
+  "20261215-calibration-cost/PROTOCOL_FROZEN.json": "3bf3a437b4a07c3cb25cd9d140f6fa1966df15274e7ce9d787a7fcb3ac843ab1",
+  "20261215-calibration-cost/out/heldout/decisions.csv": "dc498905c50c1ac11a3d32d698ce38e9a412880fde540997c1c7d05ea1101633",
+  "20261214-perf-model-dataset/solo_observations.csv": "bd192a9c1a15ca25e34aad5e48df6ceae1117bdc1ac1c97668d75c289acb6d61",
+  "20261214-perf-model-dataset/pair_k8_grid.csv": "79eca2171a319e51d6fdb9e004c5535c6038cbdb58a10514915cbe65fa1295d7",
+  "20261214-perf-model-dataset/pair_granularity_heldout.csv": "9f0a77f0b191777936b1a68d182e5216a0c8c8c58ffca51d11611c3e45eecb70",
+  "20261214-perf-model-dataset/pair_split_return_heldout.csv": "8fd773956895804a2237a760ecd2ae93b8aaf0e263516c7dad635aaaea3a0ad6",
+  "20261215-step4-prospective/board/Light-23-r1-solo/quota.csv": "0353da311c9a40490d9a2894edd24aa09c1a544461f1d2839b05f781a051c3d9",
+  "20261215-step4-prospective/board/Light-23-r2-solo/quota.csv": "f338a5d52b53a60f91bd9fba7bd311cbb7b6af69c61ca968d76fb296ff285eb2",
+  "20261215-step4-prospective/board/Light-23-r3-solo/quota.csv": "1f72443ebc54e35a60e6e117b5a04b24ae2404cea411c0c784192454fa455a97",
+  "20261215-step4-prospective/board/Light-28-r1-solo/quota.csv": "8da5b153c9436e8c786056a10edbc0e9167c066fa2a7c7699faa10041685df5d",
+  "20261215-step4-prospective/board/Light-28-r2-solo/quota.csv": "5a771f9d3118da81bde502afde412830d3f75519260dc355e65d33270e01a550",
+  "20261215-step4-prospective/board/Light-28-r3-solo/quota.csv": "7e6bbd06602b25ef494638f68e8b96ad3e9943c7d7d8eecb47bfa160d2d1bcfc",
+  "20261215-step4-prospective/board/Full-72-ref-solo/quota.csv": "58b1c210a39b64c52080c6b71624d2946e609610bb38d01e2db692d69e51e1e0",
+  "20261215-step4-prospective/board/Light-23-r1-pair/summary_pairs.json": "747e738a4832aca779ace66350d3fd0e52dd3bdf6471a2c68adbaeaf25b5ec61",
+  "20261215-step4-prospective/board/Light-23-r2-pair/summary_pairs.json": "91dba415a4edf380de47d197d66511689aa43a12a7bfb3fba69fb40d6e11df31",
+  "20261215-step4-prospective/board/Light-23-r3-pair/summary_pairs.json": "a877f326dc90545ea1861bc3ce5c8320841525abc2b769efa8512a53a300604c",
+  "20261215-step4-prospective/board/Light-28-r1-pair/summary_pairs.json": "39333ef4182e169bb19c227d157c536038db913f6d5338696428358ddcb316c4",
+  "20261215-step4-prospective/board/Light-28-r2-pair/summary_pairs.json": "ecc6f0fa3030ad53ab363aad3e1efb76a21d77ce76a4e5b030cd2dec8f71551a",
+  "20261215-step4-prospective/board/Light-28-r3-pair/summary_pairs.json": "8033c6edd156dbe80dde90b07caae8ee1878a939e5ace7c19d3ffb81a207b7ec",
+  "20261215-step4-prospective/board/Full-72-ref-pair/summary_pairs.json": "4629482c68931388d45e2ff1e8d8c287ea9dc6c8a5e3090372b01a73dfa47348"
+ },
+ "amendments": [
+  {
+   "when": "2026-12-15 19:05:02",
+   "reason": "code fix after the first run died before any table: judge() handed the cells to S0 too (SerialBaseline refuses them); the definition of S0 / S1, the cells, the candidates and the metrics are untouched",
+   "code": [
+    {
+     "file": "run_s51.py",
+     "before": "27fb9468dc5884fa",
+     "after": "b5dc422910ac4210"
+    }
+   ],
+   "definitions": "byte for byte the same as the first freeze's (the keys except 'files' and 'amendments')"
+  },
+  {
+   "when": "2026-12-15 19:05:28",
+   "reason": "code fixes of the table phase after the second run died in E3 before any table (the deadline fields of the 2026-12-13 sets; a duplicated line and a leftover placeholder in the tables); no definition touched",
+   "code": [
+    {
+     "file": "run_s51.py",
+     "before": "b5dc422910ac4210",
+     "after": "48c62d5f703eee06"
+    }
+   ],
+   "definitions": "byte for byte the same as the first freeze's (the keys except 'files' and 'amendments')"
+  },
+  {
+   "when": "2026-12-15 19:10:03",
+   "reason": "report phase after the first complete read (out/s51_tables.txt of 19:05:33 is kept in superseded/): the E4 comparison column by serial MAE and Regret sum instead of the largest underestimation, the pairs with a larger Regret sum by the configuration's solo quotas, the S0 -> S1 transitions with their Regret, the decisions above 1 ms by solo and pair quotas, the Expert's end inside the measured serial cells (a column of the same rows), a wrong caption of the deadline counts; S0, S1, the cells, the candidates and the rule are untouched",
+   "code": [
+    {
+     "file": "run_s51.py",
+     "before": "48c62d5f703eee06",
+     "after": "5c78128cd0d0973d"
+    }
+   ],
+   "definitions": "byte for byte the same as the first freeze's (the keys except 'files' and 'amendments')"
+  },
+  {
+   "when": "2026-12-15 19:10:16",
+   "reason": "code fix of the report phase added by amendment 3: sorting the S0 -> S1 transitions mixes 'serial' with quotas (key=str); the run had died before writing any table",
+   "code": [
+    {
+     "file": "run_s51.py",
+     "before": "5c78128cd0d0973d",
+     "after": "c4d0c854bda6e562"
+    }
+   ],
+   "definitions": "byte for byte the same as the first freeze's (the keys except 'files' and 'amendments')"
+  },
+  {
+   "when": "2026-12-15 19:12:00",
+   "reason": "report phase, read 2: the transition table dropped the decisions that stay serial (the group that carries most of the remaining Regret) and the attribution of the flips needs the predicted gains in the rows (new columns of out/*.csv); S0, S1, the cells, the candidates and the rule are untouched",
+   "code": [
+    {
+     "file": "run_s51.py",
+     "before": "c4d0c854bda6e562",
+     "after": "92a64c1d82b84a8c"
+    }
+   ],
+   "definitions": "byte for byte the same as the first freeze's (the keys except 'files' and 'amendments')"
+  },
+  {
+   "when": "2026-12-15 19:13:36",
+   "reason": "report phase: the Step 4 rows named every PG workload 'PG nL' instead of its workload (D-6L … D-9L) in the column 'workload / block' of tables 4 and 5; the numbers are untouched",
+   "code": [
+    {
+     "file": "run_s51.py",
+     "before": "92a64c1d82b84a8c",
+     "after": "8d0ee1063bc31cbc"
+    }
+   ],
+   "definitions": "byte for byte the same as the first freeze's (the keys except 'files' and 'amendments')"
+  }
+ ]
+}
